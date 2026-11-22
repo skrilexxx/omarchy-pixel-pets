@@ -25,6 +25,7 @@ Panel {
     pet = shell && typeof shell.serviceFor === "function" ? shell.serviceFor(root.moduleName) : null
   }
   readonly property var store: pet ? pet.settings : null
+  property string tab: "look"   // which settings page the panel shows
   function set(key, value) { if (store) store[key] = value }
 
   onOpenedChanged: if (opened) findPet()
@@ -130,10 +131,25 @@ Panel {
           }
         }
 
+        ButtonGroup {
+          visible: !!root.store
+          width: parent.width
+          options: [
+            { value: "look", label: "Look" },
+            { value: "behaviour", label: "Behaviour" },
+            { value: "care", label: "Care" }
+          ]
+          value: root.tab
+          foreground: root.bar.foreground
+          fontFamily: root.bar.fontFamily
+          onChanged: function(v) { root.tab = v }
+        }
+
         PanelSeparator { visible: !!root.store; foreground: root.bar.foreground }
 
         Section {
           title: "COAT"
+          tab: "look"
           ButtonGroup {
             width: parent.width
             options: root.coats
@@ -147,6 +163,7 @@ Panel {
 
         Section {
           title: "SIZE"
+          tab: "look"
           ButtonGroup {
             width: parent.width
             options: [
@@ -164,6 +181,7 @@ Panel {
 
         Section {
           title: "MONITOR"
+          tab: "look"
           ButtonGroup {
             width: parent.width
             // "Auto" lets the compositor pick; otherwise pin her to one output.
@@ -182,43 +200,8 @@ Panel {
         }
 
         Section {
-          title: "NAP SPOT"
-          ButtonGroup {
-            width: parent.width
-            options: [
-              { value: "", label: "Anywhere" },
-              { value: "left", label: "Left" },
-              { value: "right", label: "Right" }
-            ]
-            value: root.store ? root.store.napSpot : ""
-            foreground: root.bar.foreground
-            fontFamily: root.bar.fontFamily
-            fontSize: Style.font.bodySmall
-            onChanged: function(v) { root.set("napSpot", v) }
-          }
-        }
-
-        Section {
-          title: "NAP LENGTH"
-          ButtonGroup {
-            width: parent.width
-            options: [
-              { value: "0", label: "Short", tooltip: "Random length, based on energy" },
-              { value: "5", label: "5 min" },
-              { value: "15", label: "15 min" },
-              { value: "30", label: "30 min" },
-              { value: "60", label: "1 h" }
-            ]
-            value: root.store ? String(root.store.napMinutes) : "0"
-            foreground: root.bar.foreground
-            fontFamily: root.bar.fontFamily
-            fontSize: Style.font.bodySmall
-            onChanged: function(v) { root.set("napMinutes", Number(v)) }
-          }
-        }
-
-        Section {
           title: "ENERGY"
+          tab: "behaviour"
           PanelSlider {
             width: parent.width
             bar: root.bar
@@ -248,7 +231,43 @@ Panel {
           }
         }
 
-        PanelSeparator { visible: !!root.store; foreground: root.bar.foreground }
+        Section {
+          title: "NAP SPOT"
+          tab: "behaviour"
+          ButtonGroup {
+            width: parent.width
+            options: [
+              { value: "", label: "Anywhere" },
+              { value: "left", label: "Left" },
+              { value: "right", label: "Right" }
+            ]
+            value: root.store ? root.store.napSpot : ""
+            foreground: root.bar.foreground
+            fontFamily: root.bar.fontFamily
+            fontSize: Style.font.bodySmall
+            onChanged: function(v) { root.set("napSpot", v) }
+          }
+        }
+
+        Section {
+          title: "NAP LENGTH"
+          tab: "behaviour"
+          ButtonGroup {
+            width: parent.width
+            options: [
+              { value: "0", label: "Short", tooltip: "Random length, based on energy" },
+              { value: "5", label: "5 min" },
+              { value: "15", label: "15 min" },
+              { value: "30", label: "30 min" },
+              { value: "60", label: "1 h" }
+            ]
+            value: root.store ? String(root.store.napMinutes) : "0"
+            foreground: root.bar.foreground
+            fontFamily: root.bar.fontFamily
+            fontSize: Style.font.bodySmall
+            onChanged: function(v) { root.set("napMinutes", Number(v)) }
+          }
+        }
 
         Column {
           visible: !!root.store
@@ -256,6 +275,7 @@ Panel {
           spacing: Style.space(6)
 
           Toggle {
+            visible: root.tab === "look"
             width: parent.width
             label: "Show pet"
             description: "Right-click the bar icon to toggle quickly"
@@ -265,6 +285,7 @@ Panel {
             onClicked: root.set("shown", !checked)
           }
           Toggle {
+            visible: root.tab === "behaviour"
             width: parent.width
             label: "Follow time of day"
             description: root.store && root.store.dayCycle && root.pet ? Brain.dayPhase(root.pet.hour)
@@ -275,6 +296,7 @@ Panel {
             onClicked: root.set("dayCycle", !checked)
           }
           Toggle {
+            visible: root.tab === "behaviour"
             width: parent.width
             label: "Chase the mouse"
             checked: root.store ? root.store.chaseMouse : false
@@ -283,6 +305,7 @@ Panel {
             onClicked: root.set("chaseMouse", !checked)
           }
           Toggle {
+            visible: root.tab === "behaviour"
             width: parent.width
             label: "Peek over windows"
             checked: root.store ? root.store.hangOnWindows : false
@@ -291,6 +314,7 @@ Panel {
             onClicked: root.set("hangOnWindows", !checked)
           }
           Toggle {
+            visible: root.tab === "care"
             width: parent.width
             label: "Care reminders"
             description: "She asks for water, food and breaks: click her to give it"
@@ -304,6 +328,8 @@ Panel {
         Interval { title: "WATER"; key: "waterMinutes"; choices: [30, 45, 60] }
         Interval { title: "FOOD"; key: "foodMinutes"; choices: [180, 240, 300] }
         Interval { title: "BREAK"; key: "breakMinutes"; choices: [45, 60, 90] }
+
+        PanelSeparator { visible: !!root.store; foreground: root.bar.foreground }
 
         Button {
           visible: !!root.store
@@ -324,7 +350,7 @@ Panel {
   component Interval: Section {
     property string key: ""
     property var choices: []
-    visible: !!root.store && root.store.reminders
+    visible: !!root.store && root.store.reminders && root.tab === "care"
     ButtonGroup {
       width: parent.width
       options: parent.choices.map(m => ({ value: String(m), label: m % 60 ? m + " min" : m / 60 + " h" }))
@@ -338,7 +364,8 @@ Panel {
 
   component Section: Column {
     property string title: ""
-    visible: !!root.store
+    property string tab: ""
+    visible: !!root.store && root.tab === tab
     width: parent.width
     spacing: Style.space(8)
 
