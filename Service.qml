@@ -329,6 +329,7 @@ Item {
         id: nameText
         anchors.centerIn: parent
         text: store.name
+        textFormat: Text.PlainText   // a pasted name must never be parsed as markup (e.g. <img> fetching a URL)
         color: "#fff6e8"
         font.pixelSize: 13
         font.bold: true
