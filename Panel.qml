@@ -182,6 +182,42 @@ Panel {
         }
 
         Section {
+          title: "NAP SPOT"
+          ButtonGroup {
+            width: parent.width
+            options: [
+              { value: "", label: "Anywhere" },
+              { value: "left", label: "Left" },
+              { value: "right", label: "Right" }
+            ]
+            value: root.store ? root.store.napSpot : ""
+            foreground: root.bar.foreground
+            fontFamily: root.bar.fontFamily
+            fontSize: Style.font.bodySmall
+            onChanged: function(v) { root.set("napSpot", v) }
+          }
+        }
+
+        Section {
+          title: "NAP LENGTH"
+          ButtonGroup {
+            width: parent.width
+            options: [
+              { value: "0", label: "Short", tooltip: "Random length, based on energy" },
+              { value: "5", label: "5 min" },
+              { value: "15", label: "15 min" },
+              { value: "30", label: "30 min" },
+              { value: "60", label: "1 h" }
+            ]
+            value: root.store ? String(root.store.napMinutes) : "0"
+            foreground: root.bar.foreground
+            fontFamily: root.bar.fontFamily
+            fontSize: Style.font.bodySmall
+            onChanged: function(v) { root.set("napMinutes", Number(v)) }
+          }
+        }
+
+        Section {
           title: "ENERGY"
           PanelSlider {
             width: parent.width

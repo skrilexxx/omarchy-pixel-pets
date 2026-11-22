@@ -217,4 +217,20 @@ const night = sleepShare(B.effectiveEnergy(0.5, 2)), morning = sleepShare(B.effe
 assert(night > 0.5, "should sleep most of the night, slept " + night.toFixed(2))
 assert(night > morning * 3, `sleeps far more at night: night ${night.toFixed(2)} morning ${morning.toFixed(2)}`)
 
+// Nap spot and length: she walks to the edge first, then sleeps the set time (±15%)
+const nb = { w: 1824, floor: 984, size: 96, energy: 0, napSpot: "right", napSeconds: 300 }
+const nap = B.create(500, nb.floor)
+let naps = 0
+for (let i = 0; i < 30 * 60 * 60 && naps < 5; i++) {
+  const was = nap.mode
+  B.tick(nap, 1 / 30, nb, rand)
+  if (nap.mode === "sleep" && was !== "sleep") {
+    naps++
+    assert.strictEqual(nap.x, nb.w, "naps at the right edge")
+    assert(nap.until >= 255 && nap.until <= 345, "nap length " + nap.until)
+  }
+  if (nap.mode === "walk" && nap.napping > 0 && naps === 2) { B.pet(nap); assert.strictEqual(nap.napping, 0, "petting cancels the trip") }
+}
+assert(naps >= 3, "took naps: " + naps)
+
 console.log("brain ok")

@@ -71,7 +71,8 @@ function create(x, y) {
     mode: "idle", x: x, y: y, dir: 1, t: 0, until: 2, vy: 0, targetX: x, goal: null,
     ball: null, lastCursor: null, cursorStill: Infinity, pounces: 0, bored: 0, from: x, to: x,
     clipTop: -Infinity, clipBottom: Infinity,
-    want: null, nag: false   // care reminder: "water" | "food" | "break"
+    want: null, nag: false,  // care reminder: "water" | "food" | "break"
+    napping: 0               // > 0 while walking to her nap spot = nap length in s
   }
 }
 
@@ -95,6 +96,7 @@ function setMode(s, mode, duration) {
   s.mode = mode
   s.t = 0
   s.until = duration
+  if (mode !== "walk") s.napping = 0   // anything else on the way cancels the trip
   if (!ON_LEDGE[mode]) s.goal = null
   if (!ON_LEDGE[mode]) {
     s.clipTop = -Infinity
@@ -140,6 +142,7 @@ function next(s, b, rand) {
     return walkTo(s, b.cursor ? Math.max(0, Math.min(b.w, b.cursor.x - b.size / 2)) : rand() * b.w)
   }
   if (m === "petted") return setMode(s, "sit", 3 + rand() * 5)
+  if (m === "walk" && s.napping > 0) return setMode(s, "sleep", s.napping)   // reached her nap spot
   if (m === "walk" && s.goal !== null) {
     var l = ledge(s, b)
     setMode(s, "climb", Infinity)
@@ -167,8 +170,19 @@ function next(s, b, rand) {
   else if ((r -= walk) < 0.2) setMode(s, "sit", 3 + rand() * 5)
   else if ((r -= 0.2) < 0.12) setMode(s, "groom", 3 + rand() * 3)
   else if ((r -= 0.12) < 0.08) setMode(s, "yawn", 1.5)
-  else if ((r -= 0.08) < sleep) setMode(s, "sleep", (20 + rand() * 40) * (0.5 + 2 * tired))
+  else if ((r -= 0.08) < sleep) goNap(s, b, rand, tired)
   else setMode(s, "idle", 1 + rand() * 3)
+}
+
+// Naps can last a set time (b.napSeconds, 0 = random length from energy)
+// and happen at a fixed edge (b.napSpot "left" | "right", "" = wherever she is).
+function goNap(s, b, rand, tired) {
+  var length = b.napSeconds > 0 ? b.napSeconds * (0.85 + rand() * 0.3)
+    : (20 + rand() * 40) * (0.5 + 2 * tired)
+  var spot = b.napSpot === "left" ? 0 : b.napSpot === "right" ? b.w : null
+  if (spot === null || Math.abs(s.x - spot) < 1) return setMode(s, "sleep", length)
+  walkTo(s, spot)
+  s.napping = length
 }
 
 // Ball first, then the mouse. May switch her into run / bat / crouch.

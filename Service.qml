@@ -83,6 +83,8 @@ Item {
       property int breakMinutes: 60
       // Output name to pin her to (e.g. "DP-2"); empty = let the compositor pick.
       property string monitor: ""
+      property string napSpot: ""   // "", "left", "right"
+      property int napMinutes: 0    // 0 = random length from energy
       onRemindersChanged: if (!reminders) root.forget()
     }
   }
@@ -100,6 +102,8 @@ Item {
       ledges: store.hangOnWindows ? ledges : [],
       ballSize: root.ballSize,
       cursor: store.chaseMouse ? cursor : null,
+      napSpot: store.napSpot,
+      napSeconds: store.napMinutes * 60,
       energy: store.dayCycle ? Brain.effectiveEnergy(store.energy, root.hour) : store.energy
     })
 
