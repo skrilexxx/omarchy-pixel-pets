@@ -81,6 +81,8 @@ Item {
       property int waterMinutes: 45
       property int foodMinutes: 240
       property int breakMinutes: 60
+      // Output name to pin her to (e.g. "DP-2"); empty = let the compositor pick.
+      property string monitor: ""
       onRemindersChanged: if (!reminders) root.forget()
     }
   }
@@ -166,6 +168,7 @@ Item {
     }
 
     visible: store.shown
+    screen: Quickshell.screens.find(s => s.name === store.monitor) || null
     anchors { top: true; bottom: true; left: true; right: true }
     color: "transparent"
     exclusionMode: ExclusionMode.Ignore

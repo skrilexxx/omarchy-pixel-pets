@@ -1,4 +1,5 @@
 import QtQuick
+import Quickshell
 import qs.Commons
 import qs.Ui
 import "Brain.js" as Brain
@@ -158,6 +159,25 @@ Panel {
             fontFamily: root.bar.fontFamily
             fontSize: Style.font.bodySmall
             onChanged: function(v) { root.set("size", v) }
+          }
+        }
+
+        Section {
+          title: "MONITOR"
+          ButtonGroup {
+            width: parent.width
+            // "Auto" lets the compositor pick; otherwise pin her to one output.
+            options: [{ value: "", label: "Auto", tooltip: "Let Hyprland pick the screen" }].concat(
+              Quickshell.screens.map(s => ({
+                value: s.name,
+                label: s.name + (s.height > s.width ? " · V" : " · H"),
+                tooltip: (s.model || s.name) + (s.height > s.width ? " (vertical)" : " (horizontal)")
+              })))
+            value: root.store ? root.store.monitor : ""
+            foreground: root.bar.foreground
+            fontFamily: root.bar.fontFamily
+            fontSize: Style.font.bodySmall
+            onChanged: function(v) { root.set("monitor", v) }
           }
         }
 
