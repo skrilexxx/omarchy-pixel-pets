@@ -65,7 +65,8 @@ Panel {
     id: button
     anchors.fill: parent
     bar: root.bar
-    text: String.fromCodePoint(root.store && root.store.species === "dog" ? 0xF0A43 : 0xF011B)   // nf-md-dog / nf-md-cat
+    // nf-md-dog, nf-md-paw for both, nf-md-cat
+    text: String.fromCodePoint(({ dog: 0xF0A43, both: 0xF03E9 })[root.store ? root.store.species : ""] || 0xF011B)
     tooltipText: ""
     dimmed: root.store ? !root.store.shown : false
     onPressed: function(b) {
