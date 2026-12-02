@@ -47,6 +47,8 @@ Panel {
   readonly property var store: pet ? pet.settings : null
   property string tab: "look"   // which settings page the panel shows
   function set(key, value) { if (store) store[key] = value }
+  // Saves a name still being typed before the field switches to the other pet.
+  function keepName() { if (nameField.activeFocus) set(kind.nameKey, nameField.text.trim()) }
 
   onOpenedChanged: if (opened) findPet()
   Component.onCompleted: findPet()
@@ -185,7 +187,7 @@ Panel {
             foreground: root.bar.foreground
             fontFamily: root.bar.fontFamily
             fontSize: Style.font.bodySmall
-            onChanged: function(v) { root.set("species", v) }
+            onChanged: function(v) { root.keepName(); root.set("species", v) }
           }
         }
 
@@ -200,7 +202,7 @@ Panel {
             foreground: root.bar.foreground
             fontFamily: root.bar.fontFamily
             fontSize: Style.font.bodySmall
-            onChanged: function(v) { root.editing = v }
+            onChanged: function(v) { root.keepName(); root.editing = v }
           }
         }
 

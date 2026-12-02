@@ -437,4 +437,47 @@ for (const species of ["cat", "dog"]) {
     assert(seen.has("climb") && seen.has("peek"), "the cat escapes up the window")
   }
 }
+// ---------- Regressions from review ----------
+{
+  const pb = (extra) => Object.assign({ w: 1824, floor: 984, size: 96, ballSize: 36, ledges: [], species: "cat", energy: 0.5 }, extra)
+  // Hours with wandering off don't pile up into one hours-long trip once it is switched on.
+  const p = B.create(400, 984)
+  for (let i = 0; i < 30 * 60 * 60 * 3; i++) B.tick(p, 1 / 30, pb(), rand)
+  for (let i = 0; i < 30 * 60 * 60 && p.mode !== "away"; i++) B.tick(p, 1 / 30, pb({ wander: true }), rand)
+  assert.strictEqual(p.mode, "away")
+  assert(p.until < 30 * 60, "first trip after switching wander on is short: " + Math.round(p.until) + "s")
+  // Called back half past the edge: she walks back in, no jump onto the screen.
+  for (const how of ["toy", "switch off"]) {
+    const q = B.create(30, 984)
+    B.walkTo(q, -96, "leave")
+    for (let i = 0; i < 30; i++) B.tick(q, 1 / 30, pb({ wander: true }), rand)
+    const x0 = q.x
+    assert(x0 < 0, "partly out: " + x0)
+    if (how === "toy") B.spawnBall(q, pb({ wander: true }), rand)
+    B.tick(q, 1 / 30, pb({ wander: how === "toy" }), rand)
+    assert(Math.abs(q.x - x0) < 5, how + ": no jump, " + x0 + " -> " + q.x)
+    B.pet(q, pb())
+    assert.notStrictEqual(q.mode, "petted", "no petting half off screen")
+  }
+  // Throwing the ball doesn't turn a walking dog round (that skipped the walk in one step).
+  const d = B.create(1000, 984), db = pb({ species: "dog" })
+  B.want(d, "water"); B.walkTo(d, 1500); d.nag = true
+  B.spawnBall(d, db, rand)
+  B.tick(d, 1 / 30, db, rand)
+  assert(Math.abs(d.x - 1000) < 10, "no teleport after a throw: " + d.x)
+  // A fleeing cat goes up the nearest window, and with wandering off still hides a few seconds.
+  const near = { id: "near", x: 500, y: 300, w: 400 }, far = { id: "far", x: 1400, y: 300, w: 400 }
+  const cat = B.create(600, 984), dog = B.create(1000, 984)
+  B.chase(dog, cat)
+  B.tick(cat, 1 / 30, pb({ ledges: [far, near], friend: dog }), rand)
+  assert.strictEqual(cat.goal, "near", "flees up the nearest window")
+  const c2 = B.create(600, 984), d2 = B.create(1000, 984)
+  B.chase(d2, c2)
+  let hid = 0
+  for (let i = 0; i < 30 * 30; i++) {
+    B.tick(c2, 1 / 30, pb({ friend: d2 }), rand); B.tick(d2, 1 / 30, pb({ species: "dog", friend: c2 }), rand)
+    if (c2.mode === "away") hid++
+  }
+  assert(hid / 30 >= 5, "hides a few seconds even with wandering off: " + (hid / 30).toFixed(1) + "s")
+}
 console.log("brain ok")

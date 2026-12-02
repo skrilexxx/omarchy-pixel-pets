@@ -121,6 +121,7 @@ function create(x, y) {
     visiting: false,         // walking over to the other pet
     stay: null, onFor: 0,    // s left before wandering off; s on screen since she came back
     pending: false,          // told to flee; where to is decided on her next tick
+    hiding: false,           // away because she fled the dog, not wandering
     arrived: 0,              // when she last came over, for who stands in front
     want: null, nag: false,  // care reminder: "water" | "food" | "break"
     napping: 0               // > 0 while walking to her nap spot = nap length in s
@@ -232,7 +233,11 @@ function next(s, b, rand) {
     if (l) s.clipTop = l.y
     return
   }
-  if (m === "flee") return setMode(s, "away", 6 + rand() * 8)   // strolls back in as if nothing happened
+  if (m === "flee") {   // strolls back in a little later as if nothing happened
+    setMode(s, "away", 6 + rand() * 8)
+    s.hiding = true
+    return
+  }
   if (m === "sleep") return setMode(s, "stretch", 1.5)
   if (m === "crouch") return cursorNear(s, b) ? pounceAt(s, b) : setMode(s, "idle", 1)
   if (m === "bat") return setMode(s, "idle", 0.3)
@@ -360,11 +365,15 @@ function chase(s, f) {
 }
 
 // Up the nearest window if she may climb, else out past the screen edge away from him.
-function planFlee(s, b, rand) {
+function planFlee(s, b) {
   s.pending = false
   var ls = traits(b).climbs ? (b.ledges || []) : []
-  if (ls.length) {
-    var l = ls[Math.floor(rand() * ls.length)]
+  var l = null, best = Infinity
+  for (var i = 0; i < ls.length; i++) {
+    var at = Math.max(ls[i].x, Math.min(ls[i].x + ls[i].w - b.size, s.x))
+    if (Math.abs(at - s.x) < best) { best = Math.abs(at - s.x); l = ls[i] }
+  }
+  if (l) {
     walkTo(s, Math.max(l.x, Math.min(l.x + l.w - b.size, s.x)), "flee")
     s.goal = l.id
     return
@@ -379,7 +388,7 @@ function planFlee(s, b, rand) {
 function leave(s, b, rand) {
   walkTo(s, s.x < b.w / 2 ? -b.size : b.w + b.size, "leave")
   var share = traits(b).away
-  s.awayFor = s.onFor * share / (1 - share) * (0.7 + 0.6 * rand())
+  s.awayFor = about(s.onFor * share / (1 - share), rand)
 }
 
 // Walks back in, usually on the side she left by, to somewhere in the nearer third of the screen.
@@ -389,12 +398,19 @@ function comeBack(s, b, r1, r2) {
   s.x = left ? -b.size : b.w + b.size
   walkTo(s, left ? b.w * (0.05 + 0.3 * r2) : b.w * (0.95 - 0.3 * r2), "enter")
   s.onFor = 0
+  s.hiding = false
+}
+
+// Called back while on her way out: she turns round and walks back in, rather than popping
+// back onto the screen in one step.
+function turnBack(s, b) {
+  walkTo(s, Math.max(0, Math.min(b.w, s.x)), "enter")
 }
 
 // A toy given calls her back: she turns round, or comes in again on the side she left by.
 function callBack(s, b, rand) {
   if (s.mode !== "leave" && s.mode !== "away") return
-  if (s.mode === "leave") setMode(s, "idle", 0.5)
+  if (s.mode === "leave") turnBack(s, b)
   else comeBack(s, b, 0, rand())
   s.stay = about(STAY_MIN, rand)   // and she stays to play
 }
@@ -496,14 +512,15 @@ function moveBall(s, b, dt) {
 
 function tick(s, dt, b, rand) {
   if (s.stay === null) s.stay = STAY_MIN + rand() * STAY_SPAN
-  if (!OFFSCREEN[s.mode]) {
+  if (b.wander && !OFFSCREEN[s.mode]) {
     s.stay -= dt
     s.onFor += dt
   }
-  // Wandering switched off: whoever is on the way out turns round, whoever is out comes back.
+  // Wandering switched off: whoever is on the way out turns round, whoever is out comes back
+  // (not a cat hiding from the dog: that is a short wait anyway).
   if (!b.wander) {
-    if (s.mode === "leave") setMode(s, "idle", 0.5)
-    else if (s.mode === "away") s.until = Math.min(s.until, s.t)
+    if (s.mode === "leave") turnBack(s, b)
+    else if (s.mode === "away" && !s.hiding) s.until = Math.min(s.until, s.t)
   }
   watchCursor(s, b, dt)
   moveBall(s, b, dt)
@@ -536,7 +553,7 @@ function tick(s, dt, b, rand) {
   } else {
     s.y = b.floor
     s.t += dt
-    if (s.mode === "flee" && s.pending) planFlee(s, b, rand)
+    if (s.mode === "flee" && s.pending) planFlee(s, b)
     if (s.mode === "chase") {
       var q = b.friend
       if (q && q.mode === "flee") {
@@ -625,8 +642,8 @@ function want(s, kind) {
 }
 
 function pet(s, b) {
-  if (s.mode === "away") return
-  if (s.want && !OFFSCREEN[s.mode] && !ON_LEDGE[s.mode] && s.mode !== "held" && s.mode !== "fall" && s.mode !== "pounce") {
+  if (OFFSCREEN[s.mode]) return   // on her way out or in, maybe half past the edge
+  if (s.want && !ON_LEDGE[s.mode] && s.mode !== "held" && s.mode !== "fall" && s.mode !== "pounce") {
     var w = s.want
     s.want = null
     s.nag = false
@@ -669,7 +686,8 @@ function deliver(s, rand) {
 function spawnBall(s, b, rand) {
   callBack(s, b, rand || Math.random)
   var far = traits(b).fetches
-  if (far) s.dir = s.x < b.w / 2 ? 1 : -1
+  // Thrown to the roomier side, unless he is on the move: turning him round mid-walk would skip the walk.
+  if (far && !PACE[s.mode]) s.dir = s.x < b.w / 2 ? 1 : -1
   var x = s.x + b.size / 2 + s.dir * b.size * 0.8 - b.ballSize / 2
   s.ball = {
     x: Math.max(0, Math.min(b.w + b.size - b.ballSize, x)),

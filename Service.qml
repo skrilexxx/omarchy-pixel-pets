@@ -139,11 +139,11 @@ Item {
       }
     }
 
-    // Calls fn(brain, bounds) for every pet that is out.
+    // Calls fn(brain) for every pet that is out.
     function each(fn) {
       hurry()
       for (var i = 0; i < views.length; i++)
-        if (views[i].active && views[i].brain) fn(views[i].brain, boundsFor(views[i]))
+        if (views[i].active && views[i].brain) fn(views[i].brain)
     }
 
     // Mouse position in this window's coordinates, or null when it is on another screen.
@@ -379,6 +379,7 @@ Item {
         }
         onReleased: {
           if (!view.brain) return
+          win.hurry()   // a sleeping pet ticks once a second; a fall or a pet has to show at once
           var w = view.brain.want
           if (view.brain.mode === "held") Brain.drop(view.brain)
           else Brain.pet(view.brain, win.boundsFor(view))
@@ -387,6 +388,7 @@ Item {
         }
         onDoubleClicked: {
           if (!view.brain) return
+          win.hurry()
           Brain.spawnBall(view.brain, win.boundsFor(view))
           view.sync()
         }
@@ -497,6 +499,7 @@ Item {
           o.vy = fresh ? Math.max(-1500, Math.min(1500, vy)) : 0
           o.life = Brain.BALL_LIFE
           o.held = false
+          win.hurry()
         }
       }
     }
