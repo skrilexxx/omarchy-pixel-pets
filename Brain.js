@@ -8,14 +8,16 @@
 //            ballSize: yarn ball size,
 //            cursor: { x, y } mouse position, or null when it is not on this screen,
 //            species: "cat" | "dog" (default "cat"),
-//            friend: the other pet's state when two are out, else null; friendSize: its sprite size }
+//            friend: the other pet's state when two are out, else null; friendSize: its sprite size,
+//            wander: true lets them leave the screen on their own now and then (default: they stay) }
 
 // What a species does differently; everything else is shared.
 // A cat climbs windows and bats her yarn about. A dog stays on the ground, fetches his ball back
 // to where it was thrown from, sniffs along the floor, barks and chases his tail.
+// away: the share of the time spent off screen when wandering is on. The cat roams far more than the dog.
 var TRAITS = {
-  cat: { climbs: true, fetches: false },
-  dog: { climbs: false, fetches: true }
+  cat: { climbs: true, fetches: false, away: 0.5 },
+  dog: { climbs: false, fetches: true, away: 0.2 }
 }
 function traits(b) {
   return TRAITS[b.species] || TRAITS.cat
@@ -45,6 +47,12 @@ var ANIMS = {
   ask:     { row: 16, frames: 2, fps: 2 },
   drink:   { row: 17, frames: 4, fps: 4 },
   eat:     { row: 18, frames: 4, fps: 4 },
+  // Wandering off the edge of the screen and coming back, and the chase.
+  leave:   { row: 1, frames: 6, fps: 10 },
+  away:    { row: 0, frames: 4, fps: 3 },
+  enter:   { row: 1, frames: 6, fps: 10 },
+  flee:    { row: 1, frames: 6, fps: 18 },
+  chase:   { row: 1, frames: 6, fps: 16 },
   // Dog only from here. Rows 20 and up exist only on the dog sheets.
   invite:  { row: 9, frames: 2, fps: 6 },   // play bow, after bringing the ball back
   carry:   { row: 1, frames: 6, fps: 14 },
@@ -60,9 +68,9 @@ var BUBBLES = { water: 0, food: 1, break: 2 }
 var SPEED = 60          // px/s walking
 var RUN_SPEED = 150     // px/s chasing the ball
 // Modes that move along the floor towards targetX, and how fast.
-var PACE = { walk: SPEED, sniff: 35, run: RUN_SPEED, carry: 120 }
+var PACE = { walk: SPEED, sniff: 35, run: RUN_SPEED, carry: 120, leave: SPEED, enter: SPEED, chase: RUN_SPEED, flee: 190 }
 // Of those, the ones that end on arrival and then decide what comes next.
-var ARRIVES = { walk: true, sniff: true }
+var ARRIVES = { walk: true, sniff: true, leave: true, enter: true, flee: true }
 var SPIN_FLIP = 0.16    // s between turns while chasing his tail
 // Where the ball cell sits in the 32px frame while carried in the mouth, facing right.
 var MOUTH = { x: 17, y: 11 }
@@ -75,6 +83,13 @@ var PEEK_SPEED = 25     // px/s rising over / sinking below the window edge
 var MEET_CHANCE = 0.1
 // What the other pet can be doing for a visit to make sense.
 var APPROACHABLE = { idle: true, sit: true, sleep: true, groom: true, yawn: true }
+var CHASE_SHARE = 0.3   // of the dog's visits, when he is lively enough, turn into a chase
+var CHASE_ENERGY = 0.35 // below this he can't be bothered
+
+// Wandering off: how long she stays on screen between trips; the trip's length follows from it.
+var STAY_MIN = 240      // s on screen before wandering off again, at least
+var STAY_SPAN = 480     // s more, at random
+var OFFSCREEN = { leave: true, away: true, enter: true, flee: true }
 
 var CURSOR_RANGE = 500  // px: how far away she notices the mouse
 var NOTICE_RATE = 0.8   // chance per second of noticing a moving mouse nearby
@@ -104,6 +119,8 @@ function create(x, y) {
     clipTop: -Infinity, clipBottom: Infinity,
     then: null,              // what to do once this mode ends: { mode, duration | x, then }
     visiting: false,         // walking over to the other pet
+    stay: null, onFor: 0,    // s left before wandering off; s on screen since she came back
+    pending: false,          // told to flee; where to is decided on her next tick
     arrived: 0,              // when she last came over, for who stands in front
     want: null, nag: false,  // care reminder: "water" | "food" | "break"
     napping: 0               // > 0 while walking to her nap spot = nap length in s
@@ -114,10 +131,10 @@ function create(x, y) {
 // the sprite animates on its own, so a still pet only needs to notice things.
 var STILL = { idle: true, sit: true, groom: true, yawn: true, stretch: true, petted: true, peek: true, held: true,
               ask: true, drink: true, eat: true, bark: true, invite: true }
-var STROLL = { walk: true, sniff: true }
+var STROLL = { walk: true, sniff: true, leave: true, enter: true }
 function tickInterval(mode, hasBall) {
   if (hasBall) return 33
-  if (mode === "sleep") return 1000
+  if (mode === "sleep" || mode === "away") return 1000
   if (STROLL[mode]) return 50   // 3px a step: one sprite pixel at medium size
   return STILL[mode] ? 250 : 33
 }
@@ -191,6 +208,17 @@ function next(s, b, rand) {
     return near && Math.abs(near.x - s.x) < Math.max(b.size, b.friendSize || 0) * 1.5 ? meet(s, near, b, rand) : setMode(s, "idle", 1)
   }
   if (m === "drink" || m === "eat") return setMode(s, "petted", 1.5)
+  if (m === "leave") return setMode(s, "away", s.want ? 0 : s.awayFor)
+  if (m === "away") {
+    if (s.want) {   // something to ask for: straight back in
+      s.stay = STAY_MIN + rand() * STAY_SPAN
+      return comeBack(s, b, 0, rand())
+    }
+    // Each keeps its own hours: not back in on the other's heels.
+    if (b.friend && b.friend.mode === "enter") return setMode(s, "away", 20 + rand() * 60)
+    s.stay = STAY_MIN + rand() * STAY_SPAN
+    return comeBack(s, b, rand(), rand())
+  }
   if (s.want && s.goal === null) {
     if (m !== "ask") return setMode(s, "ask", NAG_AFTER)
     s.nag = true   // ignored for a while: go over to the mouse and ask there
@@ -198,16 +226,23 @@ function next(s, b, rand) {
   }
   if (m === "petted") return setMode(s, "sit", 3 + rand() * 5)
   if (m === "walk" && s.napping > 0) return setMode(s, "sleep", s.napping)   // reached her nap spot
-  if (m === "walk" && s.goal !== null) {
+  if ((m === "walk" || m === "flee") && s.goal !== null) {
     var l = ledge(s, b)
     setMode(s, "climb", Infinity)
     if (l) s.clipTop = l.y
     return
   }
+  if (m === "flee") return setMode(s, "away", 6 + rand() * 8)   // strolls back in as if nothing happened
   if (m === "sleep") return setMode(s, "stretch", 1.5)
   if (m === "crouch") return cursorNear(s, b) ? pounceAt(s, b) : setMode(s, "idle", 1)
   if (m === "bat") return setMode(s, "idle", 0.3)
   if (m !== "idle" && m !== "sit") return setMode(s, "idle", 1 + rand() * 3)
+  if (s.stay <= 0 && b.wander) {
+    // Nor out right behind the other: if it has just gone, hang about a little longer.
+    var o = b.friend
+    if (o && (o.mode === "leave" || (o.mode === "away" && o.t < 90))) s.stay = 30 + rand() * 120
+    else return leave(s, b, rand)
+  }
   var ls = b.ledges || []
   if (traits(b).climbs && ls.length && rand() < HANG_CHANCE) {
     var l = ls[Math.floor(rand() * ls.length)]
@@ -222,7 +257,10 @@ function next(s, b, rand) {
   var sleep = 0.03 + 0.35 * tired
   var dog = b.species === "dog"
   var f = friend(b)
-  if (f && rand() < MEET_CHANCE * e) return visit(s, f, b)
+  if (f && rand() < MEET_CHANCE * e) {
+    if (dog && e > CHASE_ENERGY && f.mode !== "sleep" && rand() < CHASE_SHARE) return chase(s, f)
+    return visit(s, f, b)
+  }
   // Sitting, grooming and yawning take 0.4 of the decisions for either species. A dog spends
   // part of that barking and chasing his tail instead, the more the livelier he is, so the
   // walk and sleep shares, and with them the energy slider and day cycle, work the same for both.
@@ -310,6 +348,55 @@ function meet(s, f, b, rand) {
     setMode(f, "sit", about(0.6, rand))
     f.then = { mode: "invite", duration: about(1.4, rand) }
   }
+}
+
+// The dog goes for the cat. Where she runs to is hers to decide, on her next tick.
+function chase(s, f) {
+  setMode(f, "flee", Infinity)
+  f.pending = true
+  s.dir = f.x < s.x ? -1 : 1
+  s.targetX = f.x
+  setMode(s, "chase", 20)
+}
+
+// Up the nearest window if she may climb, else out past the screen edge away from him.
+function planFlee(s, b, rand) {
+  s.pending = false
+  var ls = traits(b).climbs ? (b.ledges || []) : []
+  if (ls.length) {
+    var l = ls[Math.floor(rand() * ls.length)]
+    walkTo(s, Math.max(l.x, Math.min(l.x + l.w - b.size, s.x)), "flee")
+    s.goal = l.id
+    return
+  }
+  var from = b.friend ? b.friend.x : s.x
+  walkTo(s, s.x < from ? -b.size : b.w + b.size, "flee")
+}
+
+// ---------- Wandering off ----------
+// Walks out past the nearer screen edge. How long she stays away follows from how long she was
+// here, so the share of time away holds whatever she got up to in between.
+function leave(s, b, rand) {
+  walkTo(s, s.x < b.w / 2 ? -b.size : b.w + b.size, "leave")
+  var share = traits(b).away
+  s.awayFor = s.onFor * share / (1 - share) * (0.7 + 0.6 * rand())
+}
+
+// Walks back in, usually on the side she left by, to somewhere in the nearer third of the screen.
+function comeBack(s, b, r1, r2) {
+  arrive(s)
+  var left = (s.x < b.w / 2) === (r1 < 0.7)
+  s.x = left ? -b.size : b.w + b.size
+  walkTo(s, left ? b.w * (0.05 + 0.3 * r2) : b.w * (0.95 - 0.3 * r2), "enter")
+  s.onFor = 0
+}
+
+// A toy given calls her back: she turns round, or comes in again on the side she left by.
+function callBack(s, b, rand) {
+  if (s.mode !== "leave" && s.mode !== "away") return
+  if (s.mode === "leave") setMode(s, "idle", 0.5)
+  else comeBack(s, b, 0, rand())
+  s.stay = about(STAY_MIN, rand)   // and she stays to play
 }
 
 // One yawns, and about half the time the other, if awake, yawns a moment later.
@@ -408,6 +495,16 @@ function moveBall(s, b, dt) {
 }
 
 function tick(s, dt, b, rand) {
+  if (s.stay === null) s.stay = STAY_MIN + rand() * STAY_SPAN
+  if (!OFFSCREEN[s.mode]) {
+    s.stay -= dt
+    s.onFor += dt
+  }
+  // Wandering switched off: whoever is on the way out turns round, whoever is out comes back.
+  if (!b.wander) {
+    if (s.mode === "leave") setMode(s, "idle", 0.5)
+    else if (s.mode === "away") s.until = Math.min(s.until, s.t)
+  }
   watchCursor(s, b, dt)
   moveBall(s, b, dt)
   if (s.mode === "held") return s
@@ -439,8 +536,21 @@ function tick(s, dt, b, rand) {
   } else {
     s.y = b.floor
     s.t += dt
+    if (s.mode === "flee" && s.pending) planFlee(s, b, rand)
+    if (s.mode === "chase") {
+      var q = b.friend
+      if (q && q.mode === "flee") {
+        s.dir = q.x < s.x ? -1 : 1
+        s.targetX = Math.max(0, Math.min(b.w, q.x))
+      } else {   // she got away: bark after her, then sniff off
+        setMode(s, "bark", about(2.5, rand))
+        s.then = { mode: "sniff", x: Math.max(0, Math.min(b.w, s.x - s.dir * (150 + rand() * 300))) }
+      }
+    }
     distract(s, b, rand, dt)
     if (s.mode === "carry" && !(s.ball && s.ball.carried)) setMode(s, "idle", 0.5)   // lost the ball on the way
+    // A spot past the screen edge can't be reached; without this she would walk on the spot for it.
+    if (PACE[s.mode] && !OFFSCREEN[s.mode]) s.targetX = Math.max(0, Math.min(b.w, s.targetX))
     if (PACE[s.mode]) {
       s.x += s.dir * PACE[s.mode] * dt
       if ((s.targetX - s.x) * s.dir <= 0) {
@@ -456,7 +566,7 @@ function tick(s, dt, b, rand) {
     }
     if (s.t >= s.until) next(s, b, rand)
   }
-  s.x = Math.max(0, Math.min(b.w, s.x))
+  if (!OFFSCREEN[s.mode]) s.x = Math.max(0, Math.min(b.w, s.x))
   return s
 }
 
@@ -510,11 +620,13 @@ function want(s, kind) {
   if (kind && CALM[s.mode]) {
     s.goal = null
     setMode(s, "ask", NAG_AFTER)
-  } else if (!kind && s.mode === "ask") setMode(s, "idle", 1)
+  } else if (kind && s.mode === "away") s.until = 0   // off screen: cut the trip short and come ask
+  else if (!kind && s.mode === "ask") setMode(s, "idle", 1)
 }
 
 function pet(s, b) {
-  if (s.want && !ON_LEDGE[s.mode] && s.mode !== "held" && s.mode !== "fall" && s.mode !== "pounce") {
+  if (s.mode === "away") return
+  if (s.want && !OFFSCREEN[s.mode] && !ON_LEDGE[s.mode] && s.mode !== "held" && s.mode !== "fall" && s.mode !== "pounce") {
     var w = s.want
     s.want = null
     s.nag = false
@@ -554,7 +666,8 @@ function deliver(s, rand) {
 
 // Drops a yarn ball just in front of her (replacing any existing one).
 // For a fetcher it is thrown from where he stands, towards the roomier side of the screen.
-function spawnBall(s, b) {
+function spawnBall(s, b, rand) {
+  callBack(s, b, rand || Math.random)
   var far = traits(b).fetches
   if (far) s.dir = s.x < b.w / 2 ? 1 : -1
   var x = s.x + b.size / 2 + s.dir * b.size * 0.8 - b.ballSize / 2

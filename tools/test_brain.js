@@ -361,4 +361,80 @@ assert(naps >= 3, "took naps: " + naps)
   B.visit(w.cat, w.dog, w.pb("cat")); B.visit(w.dog, w.cat, w.pb("dog"))
   assert(w.dog.arrived > w.cat.arrived, "the later visitor is in front")
 }
+// ---------- Wandering off: off by default; on, the cat is away about half the time, the dog 20% ----------
+{
+  const p = B.create(400, bounds.floor)
+  const pb = { w: 1824, floor: 984, size: 96, ballSize: 36, ledges: [], species: "cat", energy: 0.5 }
+  for (let i = 0; i < 30 * 60 * 60 * 2; i++) {
+    B.tick(p, 1 / 30, pb, rand)
+    assert(!B.OFFSCREEN[p.mode], "with wandering off she never leaves, got " + p.mode)
+  }
+}
+for (const species of ["cat", "dog"]) {
+  const p = B.create(400, bounds.floor)
+  const pb = { w: 1824, floor: 984, size: 96, ballSize: 36, ledges: [], species, energy: 0.5, wander: true }
+  const n = 30 * 60 * 60 * 12
+  let away = 0, trips = 0, was = "idle"
+  for (let i = 0; i < n; i++) {
+    B.tick(p, 1 / 30, pb, rand)
+    if (p.mode === "away") {
+      away++
+      assert(p.x <= -pb.size || p.x >= pb.w + pb.size, "away means fully past the edge: " + p.x)
+      if (was !== "away") trips++
+    } else if (!B.OFFSCREEN[p.mode]) assert(p.x >= 0 && p.x <= pb.w, p.mode + " off screen at " + p.x)
+    was = p.mode
+  }
+  const want = species === "cat" ? 0.5 : 0.2   // the cat roams far more
+  assert(Math.abs(away / n - want) < 0.07, species + " away share " + (away / n).toFixed(2))
+  assert(trips > 20, "in many short trips, not a few long ones: " + trips)
+}
+{
+  // A toy calls him back; switching wandering off brings him back too.
+  const p = B.create(400, bounds.floor)
+  const pb = { w: 1824, floor: 984, size: 96, ballSize: 36, ledges: [], species: "dog", energy: 0.5, wander: true }
+  for (let i = 0; i < 30 * 60 * 60 && p.mode !== "away"; i++) B.tick(p, 1 / 30, pb, rand)
+  assert.strictEqual(p.mode, "away")
+  B.spawnBall(p, pb, rand)
+  assert.strictEqual(p.mode, "enter")
+  for (let i = 0; i < 30 * 60 && !(p.ball && p.ball.fetched); i++) B.tick(p, 1 / 30, pb, rand)
+  assert(p.ball && p.ball.fetched && p.x >= 0 && p.x <= pb.w, "comes back in and fetches it")
+  p.ball = null
+  for (let i = 0; i < 30 * 60 * 60 && p.mode !== "away"; i++) B.tick(p, 1 / 30, pb, rand)
+  assert.strictEqual(p.mode, "away")
+  const home = Object.assign({}, pb, { wander: false })
+  for (let i = 0; i < 30 * 30 && B.OFFSCREEN[p.mode]; i++) B.tick(p, 1 / 30, home, rand)
+  assert(!B.OFFSCREEN[p.mode] && p.x >= 0 && p.x <= pb.w, "wandering off switched off: back on screen, got " + p.mode)
+  // A due reminder cuts the trip short.
+  for (let i = 0; i < 30 * 60 * 60 && p.mode !== "away"; i++) B.tick(p, 1 / 30, pb, rand)
+  B.want(p, "water")
+  for (let i = 0; i < 30 * 30 && p.mode !== "ask"; i++) B.tick(p, 1 / 30, pb, rand)
+  assert.strictEqual(p.mode, "ask", "comes back in to ask")
+}
+// ---------- The chase: she bolts off screen (no windows), or up a window ----------
+{
+  const sizes = { cat: 96, dog: 96 }, floor = 1080 - 96
+  const mk = (ledges) => {
+    const cat = B.create(600, floor), dog = B.create(1200, floor)
+    const pb = species => ({ w: 1824, floor, size: 96, ballSize: 36, ledges, peek: 30, species,
+      friend: species === "cat" ? dog : cat, friendSize: 96, energy: 0.9 })
+    const step = n => { for (let i = 0; i < n; i++) { B.tick(cat, 1 / 30, pb("cat"), rand); B.tick(dog, 1 / 30, pb("dog"), rand) } }
+    return { cat, dog, step }
+  }
+  {
+    const w = mk([]); w.step(1)
+    w.cat.mode = w.dog.mode = "idle"
+    B.chase(w.dog, w.cat)
+    const seen = new Set()
+    for (let i = 0; i < 30 * 40; i++) { w.step(1); seen.add(w.cat.mode); seen.add("dog:" + w.dog.mode) }
+    for (const m of ["flee", "away", "enter", "dog:chase", "dog:bark", "dog:sniff"]) assert(seen.has(m), "chase never showed " + m)
+  }
+  {
+    const w = mk([{ id: "0x1", x: 200, y: 40, w: 700 }]); w.step(1)
+    w.cat.mode = w.dog.mode = "idle"
+    B.chase(w.dog, w.cat)
+    const seen = new Set()
+    for (let i = 0; i < 30 * 30; i++) { w.step(1); seen.add(w.cat.mode); assert(!B.ON_LEDGE[w.dog.mode], "the dog stays down") }
+    assert(seen.has("climb") && seen.has("peek"), "the cat escapes up the window")
+  }
+}
 console.log("brain ok")

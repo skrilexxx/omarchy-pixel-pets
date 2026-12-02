@@ -95,6 +95,7 @@ Item {
       property bool chaseMouse: true
       property bool hangOnWindows: true
       property bool dayCycle: true
+      property bool wander: false   // now and then they leave the screen for a while
       property bool reminders: true
       property int waterMinutes: 45
       property int foodMinutes: 240
@@ -131,6 +132,7 @@ Item {
         species: view.species,
         friend: other.active ? other.brain : null,
         friendSize: other.size,
+        wander: store.wander,
         napSpot: store.napSpot,
         napSeconds: store.napMinutes * 60,
         energy: store.dayCycle ? Brain.effectiveEnergy(store.energy, root.hour) : store.energy

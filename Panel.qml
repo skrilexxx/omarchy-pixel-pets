@@ -363,6 +363,16 @@ Panel {
             onClicked: root.set("hangOnWindows", !checked)
           }
           Toggle {
+            visible: root.tab === "behaviour"
+            width: parent.width
+            label: "Wander off"
+            description: "Now and then they leave the screen for a while. A toy or a reminder calls them back"
+            checked: root.store ? root.store.wander : false
+            foreground: root.bar.foreground
+            fontFamily: root.bar.fontFamily
+            onClicked: root.set("wander", !checked)
+          }
+          Toggle {
             visible: root.tab === "care"
             width: parent.width
             label: "Care reminders"
