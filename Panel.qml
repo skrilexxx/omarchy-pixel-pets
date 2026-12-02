@@ -10,13 +10,31 @@ Panel {
   id: root
   moduleName: "skrilexxx.pixel-pets"
 
-  readonly property var coats: [
-    { value: "orange", label: "Orange" },
-    { value: "grey", label: "Grey" },
-    { value: "black", label: "Tuxedo" },
-    { value: "white", label: "White" },
-    { value: "cream", label: "Cream" }
-  ]
+  // Per species: the settings that hold its name and coat, its coats (sheets in sprites/) and toy.
+  readonly property var species: ({
+    cat: {
+      label: "Cat", nameKey: "name", coatKey: "coat", toy: "Give yarn ball", her: "her",
+      coats: [
+        { value: "orange", label: "Orange" },
+        { value: "grey", label: "Grey" },
+        { value: "black", label: "Tuxedo" },
+        { value: "white", label: "White" },
+        { value: "cream", label: "Cream" }
+      ]
+    },
+    dog: {
+      label: "Dog", nameKey: "dogName", coatKey: "dogCoat", toy: "Throw tennis ball", her: "him",
+      coats: [
+        { value: "golden", label: "Golden" },
+        { value: "shiba", label: "Shiba" },
+        { value: "husky", label: "Husky" },
+        { value: "dalmatian", label: "Dalmatian" },
+        { value: "chocolate", label: "Choco" }
+      ]
+    }
+  })
+  // The pet the Look settings apply to.
+  readonly property var kind: species[store && store.species === "dog" ? "dog" : "cat"]
 
   // The service is created independently of the bar, so look it up when needed.
   property var pet: null
@@ -121,12 +139,12 @@ Panel {
             TextField {
               id: nameField
               width: parent.width
-              text: root.store ? root.store.name : ""
+              text: root.store ? root.store[root.kind.nameKey] : ""
               maximumLength: 24
-              placeholderText: "Give her a name"
+              placeholderText: "Give " + root.kind.her + " a name"
               foreground: root.bar.foreground
               font.family: root.bar.fontFamily
-              onEditingFinished: root.set("name", text.trim())
+              onEditingFinished: root.set(root.kind.nameKey, text.trim())
             }
           }
         }
@@ -148,16 +166,30 @@ Panel {
         PanelSeparator { visible: !!root.store; foreground: root.bar.foreground }
 
         Section {
+          title: "PET"
+          tab: "look"
+          ButtonGroup {
+            width: parent.width
+            options: [{ value: "cat", label: "Cat" }, { value: "dog", label: "Dog" }]
+            value: root.store ? root.store.species : "cat"
+            foreground: root.bar.foreground
+            fontFamily: root.bar.fontFamily
+            fontSize: Style.font.bodySmall
+            onChanged: function(v) { root.set("species", v) }
+          }
+        }
+
+        Section {
           title: "COAT"
           tab: "look"
           ButtonGroup {
             width: parent.width
-            options: root.coats
-            value: root.store ? root.store.coat : ""
+            options: root.kind.coats
+            value: root.store ? root.store[root.kind.coatKey] : ""
             foreground: root.bar.foreground
             fontFamily: root.bar.fontFamily
             fontSize: Style.font.bodySmall
-            onChanged: function(v) { root.set("coat", v) }
+            onChanged: function(v) { root.set(root.kind.coatKey, v) }
           }
         }
 
@@ -335,7 +367,7 @@ Panel {
           visible: !!root.store
           width: parent.width
           iconText: String.fromCodePoint(0xF03E9)   // nf-md-paw
-          text: "Give yarn ball"
+          text: root.kind.toy
           bordered: true
           enabled: root.store ? root.store.shown : false
           foreground: root.bar.foreground

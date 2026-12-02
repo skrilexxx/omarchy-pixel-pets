@@ -6,7 +6,19 @@
 //            peek: how far above a window edge the sprite top sits when peeking over it,
 //            ledges: [{ id, x, y, w }] window top edges she may peek over,
 //            ballSize: yarn ball size,
-//            cursor: { x, y } mouse position, or null when it is not on this screen }
+//            cursor: { x, y } mouse position, or null when it is not on this screen,
+//            species: "cat" | "dog" (default "cat") }
+
+// What a species does differently; everything else is shared.
+// A cat climbs windows and bats her yarn about. A dog stays on the ground, fetches his ball back
+// to where it was thrown from, sniffs along the floor, barks and chases his tail.
+var TRAITS = {
+  cat: { climbs: true, fetches: false },
+  dog: { climbs: false, fetches: true }
+}
+function traits(b) {
+  return TRAITS[b.species] || TRAITS.cat
+}
 
 // Must match the row order / frame counts in tools/make_sprites.py
 var ANIMS = {
@@ -31,7 +43,13 @@ var ANIMS = {
   yawn:    { row: 14, frames: 3, fps: 2 },
   ask:     { row: 16, frames: 2, fps: 2 },
   drink:   { row: 17, frames: 4, fps: 4 },
-  eat:     { row: 18, frames: 4, fps: 4 }
+  eat:     { row: 18, frames: 4, fps: 4 },
+  // Dog only from here. Rows 20 and up exist only on the dog sheets.
+  invite:  { row: 9, frames: 2, fps: 6 },   // play bow, after bringing the ball back
+  carry:   { row: 1, frames: 6, fps: 14 },
+  spin:    { row: 1, frames: 6, fps: 16 },
+  sniff:   { row: 20, frames: 4, fps: 6 },
+  bark:    { row: 21, frames: 2, fps: 5 }
 }
 var YARN_ROW = 15
 var YARN_FRAMES = 4
@@ -40,6 +58,13 @@ var BUBBLES = { water: 0, food: 1, break: 2 }
 
 var SPEED = 60          // px/s walking
 var RUN_SPEED = 150     // px/s chasing the ball
+// Modes that move along the floor towards targetX, and how fast.
+var PACE = { walk: SPEED, sniff: 35, run: RUN_SPEED, carry: 120 }
+// Of those, the ones that end on arrival and then decide what comes next.
+var ARRIVES = { walk: true, sniff: true }
+var SPIN_FLIP = 0.16    // s between turns while chasing his tail
+// Where the ball cell sits in the 32px frame while carried in the mouth, facing right.
+var MOUTH = { x: 17, y: 11 }
 var GRAVITY = 1800      // px/s^2
 var HANG_CHANCE = 0.15  // share of idle decisions that go for a window
 var CLIMB_SPEED = 90    // px/s climbing up / down the front of a window
@@ -59,7 +84,7 @@ var BALL_FRICTION = 1.5 // rolling slowdown per second on the floor
 var NAG_AFTER = 300     // s of asking before she comes over to the mouse
 
 // Modes in which something interesting (ball, mouse) can catch her attention.
-var REACTIVE = { idle: true, sit: true, walk: true, run: true, groom: true, yawn: true }
+var REACTIVE = { idle: true, sit: true, walk: true, run: true, groom: true, yawn: true, sniff: true }
 // The trip up a window and back: climb the front (back to the viewer), go over the top edge,
 // peek over it from behind, come back over and climb down. Only the part of her between
 // clipTop and clipBottom is drawn: the edge hides whatever is on the far side of it.
@@ -71,6 +96,7 @@ function create(x, y) {
     mode: "idle", x: x, y: y, dir: 1, t: 0, until: 2, vy: 0, targetX: x, goal: null,
     ball: null, lastCursor: null, cursorStill: Infinity, pounces: 0, bored: 0, from: x, to: x,
     clipTop: -Infinity, clipBottom: Infinity,
+    then: null,              // what to do once this mode ends: { mode, duration | x, then }
     want: null, nag: false,  // care reminder: "water" | "food" | "break"
     napping: 0               // > 0 while walking to her nap spot = nap length in s
   }
@@ -79,11 +105,12 @@ function create(x, y) {
 // How often Service.qml should tick, in ms. Full rate only while something moves;
 // the sprite animates on its own, so a still pet only needs to notice things.
 var STILL = { idle: true, sit: true, groom: true, yawn: true, stretch: true, petted: true, peek: true, held: true,
-              ask: true, drink: true, eat: true }
+              ask: true, drink: true, eat: true, bark: true, invite: true }
+var STROLL = { walk: true, sniff: true }
 function tickInterval(mode, hasBall) {
   if (hasBall) return 33
   if (mode === "sleep") return 1000
-  if (mode === "walk") return 50   // 3px a step: one sprite pixel at medium size
+  if (STROLL[mode]) return 50   // 3px a step: one sprite pixel at medium size
   return STILL[mode] ? 250 : 33
 }
 
@@ -92,7 +119,13 @@ function watchesCursor(mode) {
   return !!REACTIVE[mode] || mode === "crouch" || mode === "pounce" || mode === "ask"
 }
 
+// Roughly x: 70% to 130% of it, so nothing takes the same time twice.
+function about(x, rand) {
+  return x * (0.7 + 0.6 * rand())
+}
+
 function setMode(s, mode, duration) {
+  s.then = null   // whatever interrupts a queued reaction cancels it
   s.mode = mode
   s.t = 0
   s.until = duration
@@ -104,10 +137,17 @@ function setMode(s, mode, duration) {
   }
 }
 
-function walkTo(s, x) {
+function walkTo(s, x, mode) {
   s.targetX = x
   s.dir = x < s.x ? -1 : 1
-  setMode(s, "walk", Infinity)
+  setMode(s, mode || "walk", Infinity)
+}
+
+// Runs a queued { mode, duration } or { mode, x } step, and queues what comes after it.
+function run(s, q) {
+  if (q.x !== undefined) walkTo(s, q.x, q.mode)
+  else setMode(s, q.mode, q.duration)
+  s.then = q.then || null
 }
 
 // The ledge she is heading for / hanging from, if it still exists and still spans her.
@@ -135,6 +175,7 @@ function pounceAt(s, b) {
 
 function next(s, b, rand) {
   var m = s.mode
+  if (s.then) return run(s, s.then)
   if (m === "drink" || m === "eat") return setMode(s, "petted", 1.5)
   if (s.want && s.goal === null) {
     if (m !== "ask") return setMode(s, "ask", NAG_AFTER)
@@ -154,7 +195,7 @@ function next(s, b, rand) {
   if (m === "bat") return setMode(s, "idle", 0.3)
   if (m !== "idle" && m !== "sit") return setMode(s, "idle", 1 + rand() * 3)
   var ls = b.ledges || []
-  if (ls.length && rand() < HANG_CHANCE) {
+  if (traits(b).climbs && ls.length && rand() < HANG_CHANCE) {
     var l = ls[Math.floor(rand() * ls.length)]
     walkTo(s, l.x + rand() * (l.w - b.size))
     s.goal = l.id
@@ -165,12 +206,22 @@ function next(s, b, rand) {
   var walk = 0.25 + 0.3 * e
   var tired = (1 - e) * (1 - e)
   var sleep = 0.03 + 0.35 * tired
+  var dog = b.species === "dog"
+  // Sitting, grooming and yawning take 0.4 of the decisions for either species. A dog spends
+  // part of that barking and chasing his tail instead, the more the livelier he is, so the
+  // walk and sleep shares, and with them the energy slider and day cycle, work the same for both.
+  var antics = dog ? 0.05 * e : 0
+  var sit = dog ? 0.26 - 2 * antics : 0.2
+  var groom = dog ? 0.08 : 0.12
+  var yawn = dog ? 0.06 : 0.08
   var r = rand()
-  if (r < walk) walkTo(s, rand() * b.w)
-  else if ((r -= walk) < 0.2) setMode(s, "sit", 3 + rand() * 5)
-  else if ((r -= 0.2) < 0.12) setMode(s, "groom", 3 + rand() * 3)
-  else if ((r -= 0.12) < 0.08) setMode(s, "yawn", 1.5)
-  else if ((r -= 0.08) < sleep) goNap(s, b, rand, tired)
+  if (r < walk) walkTo(s, rand() * b.w, dog && rand() < 0.4 ? "sniff" : "walk")
+  else if ((r -= walk) < sit) setMode(s, "sit", 3 + rand() * 5)
+  else if ((r -= sit) < groom) setMode(s, "groom", 3 + rand() * 3)
+  else if ((r -= groom) < yawn) setMode(s, "yawn", 1.5)
+  else if ((r -= yawn) < antics) setMode(s, "bark", about(1.2, rand))
+  else if ((r -= antics) < antics) setMode(s, "spin", 1.5 + rand() * 2)
+  else if ((r -= antics) < sleep) goNap(s, b, rand, tired)
   else setMode(s, "idle", 1 + rand() * 3)
 }
 
@@ -189,10 +240,16 @@ function goNap(s, b, rand, tired) {
 function distract(s, b, rand, dt) {
   if (!REACTIVE[s.mode] || s.goal !== null || s.want) return
   var o = s.ball
-  if (o) {
+  // A ball he already brought back lies there until it is thrown again.
+  if (o && !o.fetched) {
     var gap = o.x + b.ballSize / 2 - (s.x + b.size / 2)
     var low = o.y >= b.floor + b.size - b.ballSize - b.size * 0.3
-    if (Math.abs(gap) < b.size * 0.5 && low && !o.held) {
+    if (Math.abs(gap) < b.size * 0.5 && low && !o.held && traits(b).fetches) {
+      o.carried = true
+      o.vx = o.vy = 0
+      o.life = BALL_LIFE
+      walkTo(s, Math.max(0, Math.min(b.w, o.home - b.size / 2)), "carry")
+    } else if (Math.abs(gap) < b.size * 0.5 && low && !o.held) {
       s.dir = gap < 0 ? -1 : 1
       o.vx = s.dir * (250 + rand() * 300)
       o.vy = -(150 + rand() * 350)
@@ -228,7 +285,18 @@ function moveBall(s, b, dt) {
     s.ball = null
     return
   }
-  if (o.held) return
+  if (o.carried && s.mode !== "carry") o.carried = false   // picked up, dropped, or no longer a dog
+  if (o.held) {   // in the user's hand: wherever it is let go is where a dog brings it back to
+    o.carried = o.fetched = false
+    o.home = o.x + b.ballSize / 2
+    return
+  }
+  if (o.carried) {
+    var k = b.size / 32
+    o.x = s.x + (s.dir > 0 ? MOUTH.x : 32 - MOUTH.x - 12) * k
+    o.y = s.y + MOUTH.y * k
+    return
+  }
   var floor = b.floor + b.size - b.ballSize
   var maxX = b.w + b.size - b.ballSize
   o.vy += GRAVITY * dt
@@ -285,12 +353,16 @@ function tick(s, dt, b, rand) {
     s.y = b.floor
     s.t += dt
     distract(s, b, rand, dt)
-    if (s.mode === "walk" || s.mode === "run") {
-      s.x += s.dir * (s.mode === "run" ? RUN_SPEED : SPEED) * dt
+    if (s.mode === "carry" && !(s.ball && s.ball.carried)) setMode(s, "idle", 0.5)   // lost the ball on the way
+    if (PACE[s.mode]) {
+      s.x += s.dir * PACE[s.mode] * dt
       if ((s.targetX - s.x) * s.dir <= 0) {
         s.x = s.targetX   // no overshoot: a hang spot must stay inside its window
-        if (s.mode === "walk") s.t = s.until = 0
+        if (ARRIVES[s.mode]) s.t = s.until = 0
+        else if (s.mode === "carry") deliver(s, rand)
       }
+    } else if (s.mode === "spin") {
+      s.dir = Math.floor(s.t / SPIN_FLIP) % 2 ? -1 : 1
     } else if (s.mode === "crouch") {
       if (!cursorNear(s, b)) setMode(s, "idle", 1)   // the mouse got away
       else s.dir = b.cursor.x < s.x + b.size / 2 ? -1 : 1
@@ -378,13 +450,32 @@ function drop(s) {
   setMode(s, "fall", Infinity)
 }
 
+// Drops the ball at his feet, play-bows and barks for another throw.
+function deliver(s, rand) {
+  var o = s.ball
+  o.carried = false
+  o.fetched = true
+  o.vx = s.dir * 60
+  o.vy = -120
+  // Mostly a bow and a bark; sometimes just one of the two.
+  var r = rand()
+  var bark = { mode: "bark", duration: about(0.8, rand) }
+  if (r < 0.2) return run(s, bark)
+  setMode(s, "invite", about(1, rand))
+  s.then = r < 0.8 ? bark : null
+}
+
 // Drops a yarn ball just in front of her (replacing any existing one).
+// For a fetcher it is thrown from where he stands, towards the roomier side of the screen.
 function spawnBall(s, b) {
+  var far = traits(b).fetches
+  if (far) s.dir = s.x < b.w / 2 ? 1 : -1
   var x = s.x + b.size / 2 + s.dir * b.size * 0.8 - b.ballSize / 2
   s.ball = {
     x: Math.max(0, Math.min(b.w + b.size - b.ballSize, x)),
     y: b.floor + b.size - b.ballSize - 150,
-    vx: s.dir * 80, vy: 0, roll: 0, life: BALL_LIFE, held: false
+    vx: s.dir * (far ? 520 : 80), vy: far ? -350 : 0, roll: 0, life: BALL_LIFE, held: false,
+    carried: false, fetched: false, home: s.x + b.size / 2
   }
 }
 

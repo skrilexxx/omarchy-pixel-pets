@@ -10,7 +10,10 @@ Item {
 
   // Settings, edited from the bar panel (Panel.qml) and saved to disk.
   readonly property alias settings: store
-  readonly property string spriteUrl: Qt.resolvedUrl("sprites/cat-" + store.coat + ".png")
+  // store.species is "cat" or "dog". Each species keeps its own name and coat.
+  readonly property bool isDog: store.species === "dog"
+  readonly property string petName: isDog ? store.dogName : store.name
+  readonly property string spriteUrl: Qt.resolvedUrl("sprites/" + (isDog ? "dog-" + store.dogCoat : "cat-" + store.coat) + ".png")
   readonly property int pixelScale: ({ small: 2, medium: 3, large: 4 })[store.size] || 3
   readonly property int size: 32 * pixelScale
   readonly property int ballSize: 12 * pixelScale
@@ -70,7 +73,10 @@ Item {
     JsonAdapter {
       id: store
       property string name: "Mochi"
+      property string species: "cat"   // "cat" | "dog"
       property string coat: "orange"
+      property string dogName: "Taro"
+      property string dogCoat: "golden"
       property string size: "medium"
       property real energy: 0.5
       property bool shown: true
@@ -102,6 +108,7 @@ Item {
       ledges: store.hangOnWindows ? ledges : [],
       ballSize: root.ballSize,
       cursor: store.chaseMouse ? cursor : null,
+      species: store.species,
       napSpot: store.napSpot,
       napSeconds: store.napMinutes * 60,
       energy: store.dayCycle ? Brain.effectiveEnergy(store.energy, root.hour) : store.energy
@@ -315,7 +322,7 @@ Item {
 
     // Name tag, shown while she is being petted. Not in the input mask, so it never blocks clicks.
     Rectangle {
-      visible: pet.mode === "petted" && store.name !== ""
+      visible: pet.mode === "petted" && root.petName !== ""
       x: Math.round(pet.x + (root.size - width) / 2)
       y: pet.y - height - 4
       width: nameText.implicitWidth + 14
@@ -328,7 +335,7 @@ Item {
       Text {
         id: nameText
         anchors.centerIn: parent
-        text: store.name
+        text: root.petName
         textFormat: Text.PlainText   // a pasted name must never be parsed as markup (e.g. <img> fetching a URL)
         color: "#fff6e8"
         font.pixelSize: 13

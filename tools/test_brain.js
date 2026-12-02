@@ -233,4 +233,76 @@ for (let i = 0; i < 30 * 60 * 60 && naps < 5; i++) {
 }
 assert(naps >= 3, "took naps: " + naps)
 
+// ---------- Dog: stays on the ground, fetches, has his own idle habits ----------
+{
+  const d = B.create(400, bounds.floor)
+  const db = { w: 1824, floor: 984, size: 96, peek: 30, ballSize: 36, ledges: [win], species: "dog", energy: 0.8 }
+  const modes = new Set()
+  for (let i = 0; i < 30 * 60 * 60; i++) {
+    B.tick(d, 1 / 30, db, rand)
+    modes.add(d.mode)
+    assert(B.ANIMS[d.mode], "no animation for mode " + d.mode)
+    assert(!B.ON_LEDGE[d.mode], "a dog never climbs")
+    assert.strictEqual(d.y, db.floor)
+  }
+  for (const m of ["sniff", "bark", "spin", "walk", "sleep"]) assert(modes.has(m), "dog never entered " + m)
+  assert(!modes.has("bat"), "a dog fetches instead of batting")
+
+  // Fetch: thrown from where he stands, carried back there, dropped, then left alone.
+  d.x = 300; B.grab(d); B.drop(d)
+  for (let i = 0; i < 90 && d.mode === "fall"; i++) B.tick(d, 1 / 30, db, rand)
+  B.spawnBall(d, db)
+  const home = d.ball.home
+  assert.strictEqual(home, 300 + db.size / 2)
+  let far = 0, carried = false
+  for (let i = 0; i < 30 * 30 && !(d.ball && d.ball.fetched); i++) {
+    B.tick(d, 1 / 30, db, rand)
+    assert(d.ball, "the ball must outlive the fetch")
+    far = Math.max(far, Math.abs(d.ball.x - home))
+    if (d.mode === "carry") {
+      carried = true
+      assert(d.ball.carried && Math.abs(d.ball.x - d.x) < db.size, "the ball rides in his mouth")
+    }
+  }
+  assert(far > 300, "the ball should fly well away, got " + far)
+  assert(carried && d.ball.fetched, "he brings it back")
+  assert(d.mode === "invite" || d.mode === "bark", "and bows or barks for another throw, not " + d.mode)
+  assert(Math.abs(d.x + db.size / 2 - home) < 2, "back where it was thrown from")
+  for (let i = 0; i < 30 * 10; i++) {
+    B.tick(d, 1 / 30, db, rand)
+    assert(d.mode !== "run" && d.mode !== "carry", "a fetched ball is left alone")
+  }
+  // Picking the ball up makes it fair game again, and taking it from his mouth stops the carry.
+  d.ball.held = true; d.ball.x = 1200; d.ball.y = db.floor
+  B.tick(d, 1 / 30, db, rand)
+  d.ball.held = false
+  for (let i = 0; i < 30 * 30 && d.mode !== "carry"; i++) B.tick(d, 1 / 30, db, rand)
+  assert.strictEqual(d.mode, "carry", "fetches a ball that was thrown by hand")
+  d.ball.held = true
+  B.tick(d, 1 / 30, db, rand)
+  assert(d.mode !== "carry" && !d.ball.carried, "lets go when the ball is taken")
+}
+// ---------- Dog follows the energy setting like the cat does ----------
+{
+  const share = (species, energy) => {
+    const p = B.create(400, bounds.floor), t = {}
+    const pb = { w: 1824, floor: 984, size: 96, ballSize: 36, ledges: [], species, energy }
+    const n = 30 * 60 * 120
+    let here = 0
+    for (let i = 0; i < n; i++) {
+      B.tick(p, 1 / 30, pb, rand)
+      here++
+      t[p.mode] = (t[p.mode] || 0) + 1
+    }
+    for (const m in t) t[m] /= here   // shares of the time on screen
+    return t
+  }
+  const lazy = share("dog", 0.1), lively = share("dog", 0.9)
+  assert(lazy.sleep > 0.6 && lazy.sleep > 3 * lively.sleep, "a lazy dog mostly sleeps: " + lazy.sleep + " vs " + lively.sleep)
+  const cat = share("cat", 0.1)
+  assert(Math.abs(lazy.sleep - cat.sleep) < 0.15, "as much as a lazy cat: " + lazy.sleep + " vs " + cat.sleep)
+  const antics = t => (t.bark || 0) + (t.spin || 0)
+  assert(antics(lively) > 3 * antics(lazy), "barking and tail-chasing follow the slider")
+}
+
 console.log("brain ok")
