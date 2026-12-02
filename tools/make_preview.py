@@ -32,7 +32,7 @@ cmd = ["magick", "-size", f"{W}x{H}", "gradient:#1f2335-#16161e"]
 cmd += ["-fill", "#1a1b26", "-draw", f"rectangle 0,0 {W},44"]
 cmd += ["-font", FONT_R, "-pointsize", "22", "-fill", "#c0caf5",
         "-annotate", "+24+31", "  1  2  3", "-annotate", f"+{W // 2 - 40}+31", "Sunday 09:41"]
-cmd += ["-pointsize", "26", "-annotate", f"+{W - 250}+33", "\U000F011B   \U000F00AF   \U000F05A9   \U000F02CB"]
+cmd += ["-pointsize", "26", "-annotate", f"+{W - 250}+33", "\U000F03E9   \U000F00AF   \U000F05A9   \U000F02CB"]
 # window
 l, t, r, b = WIN
 cmd += ["-fill", "#24283b", "-stroke", "#7aa2f7", "-strokewidth", "3",
@@ -60,8 +60,9 @@ cmd += place(frame("dog-golden", "yarn", 0, w=12, h=12), 610, H - 12 * K)
 # asking for water: care reminder bubble by her head
 cmd += place(frame("grey", "ask", 1), 770, floor)
 cmd += place(frame("grey", "bubble", 0, w=16, h=14), 770 + 21 * K, floor - 9 * K)
-cmd += place(frame("dog-husky", "sleep", 1), 1060, floor)
-cmd += place(frame("orange", "walk", 2, flip=True), 1330, floor)
+# napping face to face: the cat lies down where Brain.visit() puts a visitor (23 sprite px along)
+cmd += place(frame("dog-husky", "sleep", 1), 1080, floor)
+cmd += place(frame("orange", "sleep", 1, flip=True), 1080 + 23 * K, floor)
 cmd += [OUT]
 subprocess.run(cmd, check=True)
 print("wrote", OUT)

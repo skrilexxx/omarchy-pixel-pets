@@ -5,25 +5,27 @@
 A pixel-art cat, a dog, or both, living on your [Omarchy](https://omarchy.org) desktop. They walk along the
 bottom of the screen, sit, nap, and stay out of your way: clicks next to them go straight through to your windows.
 
-- **Click** her to pet her.
-- **Drag** her to pick her up, let go to drop her.
-- **Double-click** her to give her a ball of yarn. She chases and bats it around; you can drag and throw it too.
-- Wiggle the **mouse** near the bottom of the screen and she may stalk and pounce on it.
+- **Click** a pet to pet it.
+- **Drag** a pet to pick it up, let go to drop it.
+- **Double-click** a pet for its toy. Pick the toy up and they watch it in your hand; throw it and they go for it.
+- Wiggle the **mouse** near the bottom of the screen and they may stalk and pounce on it.
 
-Now and then she climbs up one of your windows (back to you, tail swinging), slips over its top edge and peeks
-back over it, then climbs back down.
-Click her while she peeks and she ducks; if the window closes or moves, she drops.
+They hide under fullscreen apps.
+
+## The cat
+
+She chases her ball of yarn and bats it around. Now and then she climbs up one of your windows (back to you,
+tail swinging), slips over its top edge and peeks back over it, then climbs back down. Click her while she peeks
+and she ducks; if the window closes or moves, she drops.
 
 Between all that she grooms, yawns, and stretches after naps.
-
-She hides under fullscreen apps.
 
 ## The dog
 
 Pick the dog instead of (or as well as) the cat: golden, shiba, husky, dalmatian or chocolate lab. He stays on the
 ground, sniffs along the floor, barks and chases his tail. Double-click him to throw a tennis ball: he fetches it
-back to where it was thrown from, then bows and barks for another throw. Drag the ball and let go somewhere to
-throw it yourself.
+back to where it was thrown from, then bows and barks for another throw. Throw it yourself and he brings it
+back to where you let go.
 
 ## Both together
 
@@ -36,15 +38,15 @@ the cat is away about half the time, the dog about a fifth. A toy or a due remin
 
 ## Care reminders
 
-She can remind you to look after yourself. Every so often she sits down with a speech bubble asking for
-**water**, **food** or a **break** (the yarn ball). Click her to give it: she drinks or eats from a bowl, or
-the ball drops out for a play break. Ignore her for five minutes and she comes over to your mouse with the
-bubble bouncing. Timers start over when you come back after being away (idle, locked or asleep) for five
+They can remind you to look after yourself. Every so often a pet sits down with a speech bubble asking for
+**water**, **food** or a **break** (its toy). Click it to give it: it drinks or eats from a bowl, or the toy
+drops out for a play break. Ignore it for five minutes and it comes over to your mouse with the bubble
+bouncing. With both out they take turns. Timers start over when you come back after being away (idle, locked or asleep) for five
 minutes or more.
 
 ## Settings
 
-Click the cat icon in the bar to open the settings, in three tabs:
+Click the bar icon (a cat, a dog, or a paw for both) to open the settings, in three tabs:
 
 - **Look**: cat, dog or both; each pet's name, coat and size; which monitor they live on.
 - **Behaviour**: energy (lazy to playful), where and how long they nap, whether they follow the time of day
