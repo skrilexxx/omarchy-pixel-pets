@@ -233,4 +233,273 @@ for (let i = 0; i < 30 * 60 * 60 && naps < 5; i++) {
 }
 assert(naps >= 3, "took naps: " + naps)
 
+// ---------- Dog: stays on the ground, fetches, has his own idle habits ----------
+{
+  const d = B.create(400, bounds.floor)
+  const db = { w: 1824, floor: 984, size: 96, peek: 30, ballSize: 36, ledges: [win], species: "dog", energy: 0.8 }
+  const modes = new Set()
+  for (let i = 0; i < 30 * 60 * 60; i++) {
+    B.tick(d, 1 / 30, db, rand)
+    modes.add(d.mode)
+    assert(B.ANIMS[d.mode], "no animation for mode " + d.mode)
+    assert(!B.ON_LEDGE[d.mode], "a dog never climbs")
+    assert.strictEqual(d.y, db.floor)
+  }
+  for (const m of ["sniff", "bark", "spin", "walk", "sleep"]) assert(modes.has(m), "dog never entered " + m)
+  assert(!modes.has("bat"), "a dog fetches instead of batting")
+
+  // Fetch: thrown from where he stands, carried back there, dropped, then left alone.
+  d.x = 300; B.grab(d); B.drop(d)
+  for (let i = 0; i < 90 && d.mode === "fall"; i++) B.tick(d, 1 / 30, db, rand)
+  B.spawnBall(d, db)
+  const home = d.ball.home
+  assert.strictEqual(home, 300 + db.size / 2)
+  let far = 0, carried = false
+  for (let i = 0; i < 30 * 30 && !(d.ball && d.ball.fetched); i++) {
+    B.tick(d, 1 / 30, db, rand)
+    assert(d.ball, "the ball must outlive the fetch")
+    far = Math.max(far, Math.abs(d.ball.x - home))
+    if (d.mode === "carry") {
+      carried = true
+      assert(d.ball.carried && Math.abs(d.ball.x - d.x) < db.size, "the ball rides in his mouth")
+    }
+  }
+  assert(far > 300, "the ball should fly well away, got " + far)
+  assert(carried && d.ball.fetched, "he brings it back")
+  assert(d.mode === "invite" || d.mode === "bark", "and bows or barks for another throw, not " + d.mode)
+  assert(Math.abs(d.x + db.size / 2 - home) < 2, "back where it was thrown from")
+  for (let i = 0; i < 30 * 10; i++) {
+    B.tick(d, 1 / 30, db, rand)
+    assert(d.mode !== "run" && d.mode !== "carry", "a fetched ball is left alone")
+  }
+  // Picking the ball up makes it fair game again, and taking it from his mouth stops the carry.
+  d.ball.held = true; d.ball.x = 1200; d.ball.y = db.floor
+  B.tick(d, 1 / 30, db, rand)
+  d.ball.held = false
+  for (let i = 0; i < 30 * 30 && d.mode !== "carry"; i++) B.tick(d, 1 / 30, db, rand)
+  assert.strictEqual(d.mode, "carry", "fetches a ball that was thrown by hand")
+  d.ball.held = true
+  B.tick(d, 1 / 30, db, rand)
+  assert(d.mode !== "carry" && !d.ball.carried, "lets go when the ball is taken")
+}
+// ---------- Dog follows the energy setting like the cat does ----------
+{
+  const share = (species, energy) => {
+    const p = B.create(400, bounds.floor), t = {}
+    const pb = { w: 1824, floor: 984, size: 96, ballSize: 36, ledges: [], species, energy }
+    const n = 30 * 60 * 120
+    let here = 0
+    for (let i = 0; i < n; i++) {
+      B.tick(p, 1 / 30, pb, rand)
+      here++
+      t[p.mode] = (t[p.mode] || 0) + 1
+    }
+    for (const m in t) t[m] /= here   // shares of the time on screen
+    return t
+  }
+  const lazy = share("dog", 0.1), lively = share("dog", 0.9)
+  assert(lazy.sleep > 0.6 && lazy.sleep > 3 * lively.sleep, "a lazy dog mostly sleeps: " + lazy.sleep + " vs " + lively.sleep)
+  const cat = share("cat", 0.1)
+  assert(Math.abs(lazy.sleep - cat.sleep) < 0.15, "as much as a lazy cat: " + lazy.sleep + " vs " + cat.sleep)
+  const antics = t => (t.bark || 0) + (t.spin || 0)
+  assert(antics(lively) > 3 * antics(lazy), "barking and tail-chasing follow the slider")
+}
+
+// ---------- Cat and dog out together (each with its own size) ----------
+{
+  const sizes = { cat: 96, dog: 128 }, floors = { cat: 1080 - 96, dog: 1080 - 128 }
+  const mk = () => {
+    const cat = B.create(600, floors.cat), dog = B.create(1200, floors.dog)
+    const pb = (species, energy) => ({
+      w: 1920 - sizes[species], floor: floors[species], size: sizes[species], ballSize: sizes[species] * 0.375,
+      ledges: [], species, friend: species === "cat" ? dog : cat, friendSize: sizes[species === "cat" ? "dog" : "cat"], energy
+    })
+    const step = (n, energy = 0.9) => { for (let i = 0; i < n; i++) { B.tick(cat, 1 / 30, pb("cat", energy), rand); B.tick(dog, 1 / 30, pb("dog", energy), rand) } }
+    return { cat, dog, pb, step }
+  }
+  const run = (energy, minutes) => {
+    const w = mk(), seen = { cat: new Set(), dog: new Set() }
+    let together = 0, naps = 0
+    for (let i = 0; i < 30 * 60 * minutes; i++) {
+      w.step(1, energy)
+      for (const [k, p] of [["cat", w.cat], ["dog", w.dog]]) {
+        seen[k].add(p.mode)
+        assert(B.ANIMS[p.mode], "no animation for mode " + p.mode)
+        assert.strictEqual(p.y, floors[k], k + " left the floor")
+      }
+      if (w.dog.mode === "invite" || (w.cat.mode === "bat" && !w.cat.ball)) together++
+      if (w.cat.mode === "sleep" && w.dog.mode === "sleep" && Math.abs(w.cat.x - w.dog.x) < 128) naps++
+    }
+    return { seen, together: together / 30, naps }
+  }
+  const lively = run(0.9, 120)
+  assert(lively.seen.dog.has("invite"), "the dog asks the cat to play")
+  assert(lively.seen.cat.has("bat"), "the cat taps the dog")
+  assert(!lively.seen.cat.has("invite") && !lively.seen.dog.has("bat"), "each keeps to its own moves")
+  assert(lively.together < 120 * 60 * 0.05, "playing stays occasional: " + lively.together + "s in two hours")
+  const lazy = run(0.1, 120)
+  assert(lazy.together < lively.together, "a lazy pair plays less")
+  assert(lazy.naps > 0, "a lazy pair naps side by side now and then")
+
+  // Cuddle: the visitor lies down face to face with the sleeper, heads just overlapping.
+  for (const [sleeper, visitor, dir] of [["cat", "dog", 1], ["cat", "dog", -1], ["dog", "cat", 1], ["dog", "cat", -1]]) {
+    const w = mk(); w.step(1)
+    const zs = w[sleeper], v = w[visitor]
+    zs.x = 900; zs.dir = dir; zs.mode = "sleep"; zs.t = 0; zs.until = 200
+    v.x = dir > 0 ? 300 : 1500; v.mode = "idle"
+    B.visit(v, zs, w.pb(visitor))
+    for (let i = 0; i < 30 * 40 && v.mode !== "sleep"; i++) w.step(1)
+    assert.strictEqual(v.mode, "sleep", visitor + " lies down next to the sleeping " + sleeper)
+    assert.strictEqual(v.dir, -zs.dir, "face to face")
+    const head = (p, k) => p.dir > 0 ? [p.x + 15 * k, p.x + 29 * k] : [p.x + 3 * k, p.x + 17 * k]
+    const a = head(zs, sizes[sleeper] / 32), c = head(v, sizes[visitor] / 32)
+    const overlap = Math.min(a[1], c[1]) - Math.max(a[0], c[0])
+    assert(overlap > 0 && overlap <= 16, "heads overlap a little: " + overlap)
+  }
+  // Whoever set off to the other last stands in front.
+  const w = mk(); w.step(1)
+  B.visit(w.cat, w.dog, w.pb("cat")); B.visit(w.dog, w.cat, w.pb("dog"))
+  assert(w.dog.arrived > w.cat.arrived, "the later visitor is in front")
+}
+// ---------- Wandering off: off by default; on, the cat is away about half the time, the dog 20% ----------
+{
+  const p = B.create(400, bounds.floor)
+  const pb = { w: 1824, floor: 984, size: 96, ballSize: 36, ledges: [], species: "cat", energy: 0.5 }
+  for (let i = 0; i < 30 * 60 * 60 * 2; i++) {
+    B.tick(p, 1 / 30, pb, rand)
+    assert(!B.OFFSCREEN[p.mode], "with wandering off she never leaves, got " + p.mode)
+  }
+}
+for (const species of ["cat", "dog"]) {
+  const p = B.create(400, bounds.floor)
+  const pb = { w: 1824, floor: 984, size: 96, ballSize: 36, ledges: [], species, energy: 0.5, wander: true }
+  const n = 30 * 60 * 60 * 12
+  let away = 0, trips = 0, was = "idle"
+  for (let i = 0; i < n; i++) {
+    B.tick(p, 1 / 30, pb, rand)
+    if (p.mode === "away") {
+      away++
+      assert(p.x <= -pb.size || p.x >= pb.w + pb.size, "away means fully past the edge: " + p.x)
+      if (was !== "away") trips++
+    } else if (!B.OFFSCREEN[p.mode]) assert(p.x >= 0 && p.x <= pb.w, p.mode + " off screen at " + p.x)
+    was = p.mode
+  }
+  const want = species === "cat" ? 0.5 : 0.2   // the cat roams far more
+  assert(Math.abs(away / n - want) < 0.07, species + " away share " + (away / n).toFixed(2))
+  assert(trips > 20, "in many short trips, not a few long ones: " + trips)
+}
+{
+  // A toy calls him back; switching wandering off brings him back too.
+  const p = B.create(400, bounds.floor)
+  const pb = { w: 1824, floor: 984, size: 96, ballSize: 36, ledges: [], species: "dog", energy: 0.5, wander: true }
+  for (let i = 0; i < 30 * 60 * 60 && p.mode !== "away"; i++) B.tick(p, 1 / 30, pb, rand)
+  assert.strictEqual(p.mode, "away")
+  B.spawnBall(p, pb, rand)
+  assert.strictEqual(p.mode, "enter")
+  for (let i = 0; i < 30 * 60 && !(p.ball && p.ball.fetched); i++) B.tick(p, 1 / 30, pb, rand)
+  assert(p.ball && p.ball.fetched && p.x >= 0 && p.x <= pb.w, "comes back in and fetches it")
+  p.ball = null
+  for (let i = 0; i < 30 * 60 * 60 && p.mode !== "away"; i++) B.tick(p, 1 / 30, pb, rand)
+  assert.strictEqual(p.mode, "away")
+  const home = Object.assign({}, pb, { wander: false })
+  for (let i = 0; i < 30 * 30 && B.OFFSCREEN[p.mode]; i++) B.tick(p, 1 / 30, home, rand)
+  assert(!B.OFFSCREEN[p.mode] && p.x >= 0 && p.x <= pb.w, "wandering off switched off: back on screen, got " + p.mode)
+  // A due reminder cuts the trip short.
+  for (let i = 0; i < 30 * 60 * 60 && p.mode !== "away"; i++) B.tick(p, 1 / 30, pb, rand)
+  B.want(p, "water")
+  for (let i = 0; i < 30 * 30 && p.mode !== "ask"; i++) B.tick(p, 1 / 30, pb, rand)
+  assert.strictEqual(p.mode, "ask", "comes back in to ask")
+}
+// ---------- The chase: she bolts off screen (no windows), or up a window ----------
+{
+  const sizes = { cat: 96, dog: 96 }, floor = 1080 - 96
+  const mk = (ledges) => {
+    const cat = B.create(600, floor), dog = B.create(1200, floor)
+    const pb = species => ({ w: 1824, floor, size: 96, ballSize: 36, ledges, peek: 30, species,
+      friend: species === "cat" ? dog : cat, friendSize: 96, energy: 0.9 })
+    const step = n => { for (let i = 0; i < n; i++) { B.tick(cat, 1 / 30, pb("cat"), rand); B.tick(dog, 1 / 30, pb("dog"), rand) } }
+    return { cat, dog, step }
+  }
+  {
+    const w = mk([]); w.step(1)
+    w.cat.mode = w.dog.mode = "idle"
+    B.chase(w.dog, w.cat)
+    const seen = new Set()
+    for (let i = 0; i < 30 * 40; i++) { w.step(1); seen.add(w.cat.mode); seen.add("dog:" + w.dog.mode) }
+    for (const m of ["flee", "away", "enter", "dog:chase", "dog:bark", "dog:sniff"]) assert(seen.has(m), "chase never showed " + m)
+  }
+  {
+    const w = mk([{ id: "0x1", x: 200, y: 40, w: 700 }]); w.step(1)
+    w.cat.mode = w.dog.mode = "idle"
+    B.chase(w.dog, w.cat)
+    const seen = new Set()
+    for (let i = 0; i < 30 * 30; i++) { w.step(1); seen.add(w.cat.mode); assert(!B.ON_LEDGE[w.dog.mode], "the dog stays down") }
+    assert(seen.has("climb") && seen.has("peek"), "the cat escapes up the window")
+  }
+}
+// ---------- Regressions from review ----------
+{
+  const pb = (extra) => Object.assign({ w: 1824, floor: 984, size: 96, ballSize: 36, ledges: [], species: "cat", energy: 0.5 }, extra)
+  // Hours with wandering off don't pile up into one hours-long trip once it is switched on.
+  const p = B.create(400, 984)
+  for (let i = 0; i < 30 * 60 * 60 * 3; i++) B.tick(p, 1 / 30, pb(), rand)
+  for (let i = 0; i < 30 * 60 * 60 && p.mode !== "away"; i++) B.tick(p, 1 / 30, pb({ wander: true }), rand)
+  assert.strictEqual(p.mode, "away")
+  assert(p.until < 30 * 60, "first trip after switching wander on is short: " + Math.round(p.until) + "s")
+  // Called back half past the edge: she walks back in, no jump onto the screen.
+  for (const how of ["toy", "switch off"]) {
+    const q = B.create(30, 984)
+    B.walkTo(q, -96, "leave")
+    for (let i = 0; i < 30; i++) B.tick(q, 1 / 30, pb({ wander: true }), rand)
+    const x0 = q.x
+    assert(x0 < 0, "partly out: " + x0)
+    if (how === "toy") B.spawnBall(q, pb({ wander: true }), rand)
+    B.tick(q, 1 / 30, pb({ wander: how === "toy" }), rand)
+    assert(Math.abs(q.x - x0) < 5, how + ": no jump, " + x0 + " -> " + q.x)
+    B.pet(q, pb())
+    assert.notStrictEqual(q.mode, "petted", "no petting half off screen")
+  }
+  // Throwing the ball doesn't turn a walking dog round (that skipped the walk in one step).
+  const d = B.create(1000, 984), db = pb({ species: "dog" })
+  B.want(d, "water"); B.walkTo(d, 1500); d.nag = true
+  B.spawnBall(d, db, rand)
+  B.tick(d, 1 / 30, db, rand)
+  assert(Math.abs(d.x - 1000) < 10, "no teleport after a throw: " + d.x)
+  // A fleeing cat goes up the nearest window, and with wandering off still hides a few seconds.
+  const near = { id: "near", x: 500, y: 300, w: 400 }, far = { id: "far", x: 1400, y: 300, w: 400 }
+  const cat = B.create(600, 984), dog = B.create(1000, 984)
+  B.chase(dog, cat)
+  B.tick(cat, 1 / 30, pb({ ledges: [far, near], friend: dog }), rand)
+  assert.strictEqual(cat.goal, "near", "flees up the nearest window")
+  const c2 = B.create(600, 984), d2 = B.create(1000, 984)
+  B.chase(d2, c2)
+  let hid = 0
+  for (let i = 0; i < 30 * 30; i++) {
+    B.tick(c2, 1 / 30, pb({ friend: d2 }), rand); B.tick(d2, 1 / 30, pb({ species: "dog", friend: c2 }), rand)
+    if (c2.mode === "away") hid++
+  }
+  assert(hid / 30 >= 5, "hides a few seconds even with wandering off: " + (hid / 30).toFixed(1) + "s")
+}
+// ---------- The ball in your hand, and a ball right above her ----------
+for (const species of ["cat", "dog"]) {
+  const b = { w: 1824, floor: 984, size: 96, ballSize: 36, ledges: [], species, energy: 0.5 }
+  // Dragged about: she watches, she doesn't trail it.
+  const p = B.create(800, 984)
+  B.spawnBall(p, b, rand); p.ball.held = true
+  for (let i = 0; i < 30 * 6; i++) {
+    p.ball.x = 500 + 800 * Math.sin(Math.PI * i / 180); p.ball.y = 944
+    B.tick(p, 1 / 30, b, rand)
+    assert(p.mode !== "run" && p.mode !== "carry", species + " chases the ball in your hand: " + p.mode)
+  }
+  // Tossed straight up over her head: she may shuffle, but never jumps.
+  const q = B.create(800, 984)
+  B.spawnBall(q, b, rand)
+  Object.assign(q.ball, { x: 800 + 48 - 18 + 10, y: 700, vx: 0, vy: -900 })
+  q.mode = "idle"; q.t = 0; q.until = 99
+  for (let i = 0; i < 30 * 3; i++) {
+    const x0 = q.x
+    B.tick(q, 1 / 30, b, rand)
+    assert(Math.abs(q.x - x0) <= B.RUN_SPEED / 30 + 1, species + " snapped " + (q.x - x0).toFixed(1) + "px in one tick (" + q.mode + ")")
+  }
+}
 console.log("brain ok")
