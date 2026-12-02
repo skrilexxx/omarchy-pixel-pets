@@ -430,6 +430,13 @@ function yawnTogether(s, f, rand) {
 function distract(s, b, rand, dt) {
   if (!REACTIVE[s.mode] || s.goal !== null || s.want) return
   var o = s.ball
+  // In your hand: she watches it (and turns to it, unless she is on the move) and goes for it once
+  // it is let go. Chasing it here had her trail every drag and stand right under it.
+  if (o && o.held) {
+    if (s.mode === "run") setMode(s, "idle", 1)
+    if (!PACE[s.mode]) s.dir = o.x + b.ballSize / 2 < s.x + b.size / 2 ? -1 : 1
+    return
+  }
   // A ball he already brought back lies there until it is thrown again.
   if (o && !o.fetched) {
     var gap = o.x + b.ballSize / 2 - (s.x + b.size / 2)
@@ -447,7 +454,10 @@ function distract(s, b, rand, dt) {
     } else {
       if (s.mode !== "run") setMode(s, "run", Infinity)
       s.dir = gap < 0 ? -1 : 1
-      s.targetX = Math.max(0, Math.min(b.w, s.x + gap - s.dir * b.size * 0.3))
+      // Stop a little short of it; already that close (it is above her, or in the air next to her),
+      // stay put: a spot behind her would count as reached and snap her back to it.
+      var to = s.x + gap - s.dir * b.size * 0.3
+      s.targetX = Math.max(0, Math.min(b.w, (to - s.x) * s.dir > 0 ? to : s.x))
     }
     return
   }

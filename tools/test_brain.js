@@ -480,4 +480,26 @@ for (const species of ["cat", "dog"]) {
   }
   assert(hid / 30 >= 5, "hides a few seconds even with wandering off: " + (hid / 30).toFixed(1) + "s")
 }
+// ---------- The ball in your hand, and a ball right above her ----------
+for (const species of ["cat", "dog"]) {
+  const b = { w: 1824, floor: 984, size: 96, ballSize: 36, ledges: [], species, energy: 0.5 }
+  // Dragged about: she watches, she doesn't trail it.
+  const p = B.create(800, 984)
+  B.spawnBall(p, b, rand); p.ball.held = true
+  for (let i = 0; i < 30 * 6; i++) {
+    p.ball.x = 500 + 800 * Math.sin(Math.PI * i / 180); p.ball.y = 944
+    B.tick(p, 1 / 30, b, rand)
+    assert(p.mode !== "run" && p.mode !== "carry", species + " chases the ball in your hand: " + p.mode)
+  }
+  // Tossed straight up over her head: she may shuffle, but never jumps.
+  const q = B.create(800, 984)
+  B.spawnBall(q, b, rand)
+  Object.assign(q.ball, { x: 800 + 48 - 18 + 10, y: 700, vx: 0, vy: -900 })
+  q.mode = "idle"; q.t = 0; q.until = 99
+  for (let i = 0; i < 30 * 3; i++) {
+    const x0 = q.x
+    B.tick(q, 1 / 30, b, rand)
+    assert(Math.abs(q.x - x0) <= B.RUN_SPEED / 30 + 1, species + " snapped " + (q.x - x0).toFixed(1) + "px in one tick (" + q.mode + ")")
+  }
+}
 console.log("brain ok")
