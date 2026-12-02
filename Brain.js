@@ -7,7 +7,8 @@
 //            ledges: [{ id, x, y, w }] window top edges she may peek over,
 //            ballSize: yarn ball size,
 //            cursor: { x, y } mouse position, or null when it is not on this screen,
-//            species: "cat" | "dog" (default "cat") }
+//            species: "cat" | "dog" (default "cat"),
+//            friend: the other pet's state when two are out, else null; friendSize: its sprite size }
 
 // What a species does differently; everything else is shared.
 // A cat climbs windows and bats her yarn about. A dog stays on the ground, fetches his ball back
@@ -70,6 +71,11 @@ var HANG_CHANCE = 0.15  // share of idle decisions that go for a window
 var CLIMB_SPEED = 90    // px/s climbing up / down the front of a window
 var PEEK_SPEED = 25     // px/s rising over / sinking below the window edge
 
+// Two pets out: how often an idle decision goes to see the other one, at full energy.
+var MEET_CHANCE = 0.1
+// What the other pet can be doing for a visit to make sense.
+var APPROACHABLE = { idle: true, sit: true, sleep: true, groom: true, yawn: true }
+
 var CURSOR_RANGE = 500  // px: how far away she notices the mouse
 var NOTICE_RATE = 0.8   // chance per second of noticing a moving mouse nearby
 var POUNCE_TIME = 0.5   // s in the air
@@ -97,6 +103,8 @@ function create(x, y) {
     ball: null, lastCursor: null, cursorStill: Infinity, pounces: 0, bored: 0, from: x, to: x,
     clipTop: -Infinity, clipBottom: Infinity,
     then: null,              // what to do once this mode ends: { mode, duration | x, then }
+    visiting: false,         // walking over to the other pet
+    arrived: 0,              // when she last came over, for who stands in front
     want: null, nag: false,  // care reminder: "water" | "food" | "break"
     napping: 0               // > 0 while walking to her nap spot = nap length in s
   }
@@ -125,7 +133,9 @@ function about(x, rand) {
 }
 
 function setMode(s, mode, duration) {
-  s.then = null   // whatever interrupts a queued reaction cancels it
+  // Whatever interrupts a visit or a queued reaction cancels it.
+  s.visiting = false
+  s.then = null
   s.mode = mode
   s.t = 0
   s.until = duration
@@ -176,6 +186,10 @@ function pounceAt(s, b) {
 function next(s, b, rand) {
   var m = s.mode
   if (s.then) return run(s, s.then)
+  if (m === "walk" && s.visiting) {
+    var near = friend(b)
+    return near && Math.abs(near.x - s.x) < Math.max(b.size, b.friendSize || 0) * 1.5 ? meet(s, near, b, rand) : setMode(s, "idle", 1)
+  }
   if (m === "drink" || m === "eat") return setMode(s, "petted", 1.5)
   if (s.want && s.goal === null) {
     if (m !== "ask") return setMode(s, "ask", NAG_AFTER)
@@ -207,6 +221,8 @@ function next(s, b, rand) {
   var tired = (1 - e) * (1 - e)
   var sleep = 0.03 + 0.35 * tired
   var dog = b.species === "dog"
+  var f = friend(b)
+  if (f && rand() < MEET_CHANCE * e) return visit(s, f, b)
   // Sitting, grooming and yawning take 0.4 of the decisions for either species. A dog spends
   // part of that barking and chasing his tail instead, the more the livelier he is, so the
   // walk and sleep shares, and with them the energy slider and day cycle, work the same for both.
@@ -218,10 +234,14 @@ function next(s, b, rand) {
   if (r < walk) walkTo(s, rand() * b.w, dog && rand() < 0.4 ? "sniff" : "walk")
   else if ((r -= walk) < sit) setMode(s, "sit", 3 + rand() * 5)
   else if ((r -= sit) < groom) setMode(s, "groom", 3 + rand() * 3)
-  else if ((r -= groom) < yawn) setMode(s, "yawn", 1.5)
+  else if ((r -= groom) < yawn) yawnTogether(s, f, rand)
   else if ((r -= yawn) < antics) setMode(s, "bark", about(1.2, rand))
   else if ((r -= antics) < antics) setMode(s, "spin", 1.5 + rand() * 2)
-  else if ((r -= antics) < sleep) goNap(s, b, rand, tired)
+  else if ((r -= antics) < sleep) {
+    // Naps are nicer next to someone already asleep.
+    if (f && f.mode === "sleep" && rand() < 0.7) visit(s, f, b)
+    else goNap(s, b, rand, tired)
+  }
   else setMode(s, "idle", 1 + rand() * 3)
 }
 
@@ -234,6 +254,73 @@ function goNap(s, b, rand, tired) {
   if (spot === null || Math.abs(s.x - spot) < 1) return setMode(s, "sleep", length)
   walkTo(s, spot)
   s.napping = length
+}
+
+// ---------- Two pets ----------
+// The other pet, if it is somewhere a visit makes sense.
+function friend(b) {
+  var f = b.friend
+  return f && APPROACHABLE[f.mode] && f.goal === null ? f : null
+}
+
+// Whoever came last stands in front: Service.qml stacks the pets by this. Counted up when one
+// sets off to the other, while the two are still apart, so the change of order is never seen as a jump.
+var arrivals = 0
+function arrive(s) {
+  s.arrived = ++arrivals
+}
+
+function visit(s, f, b) {
+  arrive(s)
+  if (f.mode === "sleep") {
+    // Cuddle up: come in on the side her head is on, so the two lie face to face with the heads
+    // just overlapping. In the sleep frame the head spans columns 15..29 (3..17 when flipped).
+    var k = b.size / 32, kf = (b.friendSize || b.size) / 32
+    var cx = f.dir > 0 ? f.x + 26 * kf - 3 * k : f.x + 6 * kf - 29 * k
+    if (cx >= 0 && cx <= b.w) {
+      walkTo(s, cx)
+      s.visiting = true
+      return
+    }
+  }
+  // Positions are top-left corners and the two may differ in size: stand beside, not on top.
+  var x = s.x < f.x ? f.x - b.size * 0.75 : f.x + (b.friendSize || b.size) * 0.75
+  walkTo(s, Math.max(0, Math.min(b.w, x)))
+  s.visiting = true
+}
+
+// Arrived next to the other pet. The pair is always one cat and one dog, so the visitor's
+// species says what both do: nap side by side, sit together, or play
+// (the dog bows and gets a paw on the nose; the cat taps first and gets a bow back).
+function meet(s, f, b, rand) {
+  s.dir = f.x < s.x ? -1 : 1
+  if (f.mode === "sleep") return setMode(s, "sleep", Math.max(10, f.until - f.t))
+  f.dir = -s.dir
+  if (rand() < 0.4) {
+    setMode(s, "sit", 3 + rand() * 3)
+    setMode(f, "sit", 3 + rand() * 3)
+  } else if (b.species === "dog") {
+    setMode(s, "invite", about(1.6, rand))
+    s.then = { mode: rand() < 0.7 ? "spin" : "bark", duration: about(1.2, rand) }
+    setMode(f, "sit", about(1, rand))
+    f.then = { mode: "bat", duration: 0.6 }
+  } else {
+    setMode(s, "bat", 0.6)
+    s.then = { mode: rand() < 0.7 ? "sit" : "groom", duration: about(3, rand) }
+    setMode(f, "sit", about(0.6, rand))
+    f.then = { mode: "invite", duration: about(1.4, rand) }
+  }
+}
+
+// One yawns, and about half the time the other, if awake, yawns a moment later.
+// Now and then both lie down for a nap after it.
+function yawnTogether(s, f, rand) {
+  setMode(s, "yawn", 1.5)
+  if (!f || f.mode === "sleep" || rand() >= 0.5) return
+  var nap = rand() < 0.25
+  if (nap) s.then = { mode: "sleep", duration: 30 + rand() * 30 }
+  setMode(f, "sit", 0.6 + rand() * 0.6)
+  f.then = { mode: "yawn", duration: 1.5, then: nap ? { mode: "sleep", duration: 30 + rand() * 30 } : null }
 }
 
 // Ball first, then the mouse. May switch her into run / bat / crouch.

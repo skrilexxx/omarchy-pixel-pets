@@ -13,7 +13,7 @@ Panel {
   // Per species: the settings that hold its name and coat, its coats (sheets in sprites/) and toy.
   readonly property var species: ({
     cat: {
-      label: "Cat", nameKey: "name", coatKey: "coat", toy: "Give yarn ball", her: "her",
+      label: "Cat", nameKey: "name", coatKey: "coat", sizeKey: "size", toy: "Give yarn ball", her: "her",
       coats: [
         { value: "orange", label: "Orange" },
         { value: "grey", label: "Grey" },
@@ -23,7 +23,7 @@ Panel {
       ]
     },
     dog: {
-      label: "Dog", nameKey: "dogName", coatKey: "dogCoat", toy: "Throw tennis ball", her: "him",
+      label: "Dog", nameKey: "dogName", coatKey: "dogCoat", sizeKey: "dogSize", toy: "Throw tennis ball", her: "him",
       coats: [
         { value: "golden", label: "Golden" },
         { value: "shiba", label: "Shiba" },
@@ -33,8 +33,10 @@ Panel {
       ]
     }
   })
-  // The pet the Look settings apply to.
-  readonly property var kind: species[store && store.species === "dog" ? "dog" : "cat"]
+  // The pet the Look settings apply to: the one that is out, or with both out the one picked under EDIT.
+  property string editing: "cat"
+  readonly property string kindKey: !store ? "cat" : store.species === "both" ? editing : store.species === "dog" ? "dog" : "cat"
+  readonly property var kind: species[kindKey]
 
   // The service is created independently of the bar, so look it up when needed.
   property var pet: null
@@ -112,7 +114,7 @@ Panel {
             height: 64
             anchors.left: parent.left
             anchors.verticalCenter: parent.verticalCenter
-            source: root.pet ? root.pet.spriteUrl : ""
+            source: root.pet ? root.pet.spriteUrlOf(root.kindKey) : ""
             frameWidth: 32
             frameHeight: 32
             frameY: Brain.ANIMS.idle.row * 32
@@ -170,12 +172,27 @@ Panel {
           tab: "look"
           ButtonGroup {
             width: parent.width
-            options: [{ value: "cat", label: "Cat" }, { value: "dog", label: "Dog" }]
+            options: [{ value: "cat", label: "Cat" }, { value: "dog", label: "Dog" }, { value: "both", label: "Both" }]
             value: root.store ? root.store.species : "cat"
             foreground: root.bar.foreground
             fontFamily: root.bar.fontFamily
             fontSize: Style.font.bodySmall
             onChanged: function(v) { root.set("species", v) }
+          }
+        }
+
+        Section {
+          title: "EDIT"
+          tab: "look"
+          visible: !!root.store && root.tab === "look" && root.store.species === "both"
+          ButtonGroup {
+            width: parent.width
+            options: [{ value: "cat", label: "Cat" }, { value: "dog", label: "Dog" }]
+            value: root.editing
+            foreground: root.bar.foreground
+            fontFamily: root.bar.fontFamily
+            fontSize: Style.font.bodySmall
+            onChanged: function(v) { root.editing = v }
           }
         }
 
@@ -203,11 +220,11 @@ Panel {
               { value: "medium", label: "Medium" },
               { value: "large", label: "Large" }
             ]
-            value: root.store ? root.store.size : ""
+            value: root.store ? root.store[root.kind.sizeKey] : ""
             foreground: root.bar.foreground
             fontFamily: root.bar.fontFamily
             fontSize: Style.font.bodySmall
-            onChanged: function(v) { root.set("size", v) }
+            onChanged: function(v) { root.set(root.kind.sizeKey, v) }
           }
         }
 
@@ -349,7 +366,7 @@ Panel {
             visible: root.tab === "care"
             width: parent.width
             label: "Care reminders"
-            description: "She asks for water, food and breaks: click her to give it"
+            description: "They ask for water, food and breaks: click the pet to give it"
             checked: root.store ? root.store.reminders : false
             foreground: root.bar.foreground
             fontFamily: root.bar.fontFamily
@@ -372,7 +389,7 @@ Panel {
           enabled: root.store ? root.store.shown : false
           foreground: root.bar.foreground
           fontFamily: root.bar.fontFamily
-          onClicked: if (root.pet) root.pet.giveBall()
+          onClicked: if (root.pet) root.pet.giveBall(root.kindKey)
         }
       }
     }

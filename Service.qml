@@ -10,13 +10,16 @@ Item {
 
   // Settings, edited from the bar panel (Panel.qml) and saved to disk.
   readonly property alias settings: store
-  // store.species is "cat" or "dog". Each species keeps its own name and coat.
-  readonly property bool isDog: store.species === "dog"
-  readonly property string petName: isDog ? store.dogName : store.name
-  readonly property string spriteUrl: Qt.resolvedUrl("sprites/" + (isDog ? "dog-" + store.dogCoat : "cat-" + store.coat) + ".png")
-  readonly property int pixelScale: ({ small: 2, medium: 3, large: 4 })[store.size] || 3
-  readonly property int size: 32 * pixelScale
-  readonly property int ballSize: 12 * pixelScale
+  // store.species is "cat", "dog" or "both". Each species keeps its own name, coat and size.
+  function active(species) { return store.species === species || store.species === "both" }
+  function nameOf(species) { return species === "dog" ? store.dogName : store.name }
+  function spriteUrlOf(species) {
+    return Qt.resolvedUrl("sprites/" + species + "-" + (species === "dog" ? store.dogCoat : store.coat) + ".png")
+  }
+  // Screen pixels per sprite pixel.
+  function scaleOf(species) {
+    return ({ small: 2, medium: 3, large: 4 })[species === "dog" ? store.dogSize : store.size] || 3
+  }
 
   // Local time as a fractional hour, refreshed every minute, for the day cycle.
   property real hour: 0
@@ -32,23 +35,29 @@ Item {
     onTriggered: { root.updateHour(); root.remind() }
   }
 
-  // Care reminders: when a need is overdue she sits and asks for it until you click her.
+  // Care reminders: when a need is overdue a pet sits and asks for it until you click it.
+  // With both out they take turns.
   property var lastServed: ({ water: Date.now(), food: Date.now(), break: Date.now() })
+  property int asker: 0
   function remind() {
-    var cat = win.cat
-    if (!store.reminders || !store.shown || idle.isIdle || !cat || cat.want) return
+    if (!store.reminders || !store.shown || idle.isIdle) return
+    var out = win.views.filter(v => v.active && v.brain)
+    if (!out.length || out.some(v => v.brain.want)) return
     var mins = { water: store.waterMinutes, food: store.foodMinutes, break: store.breakMinutes }
     var now = Date.now(), due = null, most = 0
     for (var k in mins) {
       var over = now - lastServed[k] - mins[k] * 60000
       if (over >= 0 && over >= most) { due = k; most = over }
     }
-    if (due) Brain.want(cat, due)
+    if (!due) return
+    asker = (asker + 1) % out.length
+    win.hurry()
+    Brain.want(out[asker].brain, due)
   }
   function forget() {
     var now = Date.now()
     lastServed = { water: now, food: now, break: now }
-    if (win.cat) Brain.want(win.cat, null)
+    win.each(brain => Brain.want(brain, null))
   }
   // Away for 5+ minutes (idle, locked, asleep): start counting again from when you're back.
   IdleMonitor {
@@ -57,10 +66,12 @@ Item {
     onIsIdleChanged: if (!isIdle) root.forget()
   }
 
-  function giveBall() {
-    if (!win.cat || !store.shown) return
-    Brain.spawnBall(win.cat, win.bounds)
-    win.sync()
+  function giveBall(species) {
+    var view = species === "dog" ? dogView : catView
+    if (!view.brain || !store.shown) return
+    win.hurry()
+    Brain.spawnBall(view.brain, win.boundsFor(view))
+    view.sync()
   }
 
   FileView {
@@ -73,11 +84,12 @@ Item {
     JsonAdapter {
       id: store
       property string name: "Mochi"
-      property string species: "cat"   // "cat" | "dog"
+      property string species: "cat"   // "cat" | "dog" | "both"
       property string coat: "orange"
       property string dogName: "Taro"
       property string dogCoat: "golden"
       property string size: "medium"
+      property string dogSize: "medium"
       property real energy: 0.5
       property bool shown: true
       property bool chaseMouse: true
@@ -98,21 +110,39 @@ Item {
   PanelWindow {
     id: win
 
-    // Brain state; created once the window has a size.
-    property var cat: null
-    readonly property var bounds: ({
-      w: width - root.size,
-      floor: height - root.size,
-      size: root.size,
-      peek: 10 * root.pixelScale,   // rows of the peek frame above the edge (PEEK_EDGE in make_sprites.py)
-      ledges: store.hangOnWindows ? ledges : [],
-      ballSize: root.ballSize,
-      cursor: store.chaseMouse ? cursor : null,
-      species: store.species,
-      napSpot: store.napSpot,
-      napSeconds: store.napMinutes * 60,
-      energy: store.dayCycle ? Brain.effectiveEnergy(store.energy, root.hour) : store.energy
-    })
+    readonly property var views: [catView, dogView]
+
+    // How often the pets are ticked, in ms: as often as the one who needs it most (Brain.tickInterval).
+    // Anything done to a pet from outside the tick calls hurry(), so the answer shows at once.
+    property int pace: 33
+    function hurry() { pace = 33 }
+
+    // What a pet's brain gets to know about the world, built fresh for each tick.
+    function boundsFor(view) {
+      var other = view === catView ? dogView : catView
+      return {
+        w: width - view.size,
+        floor: height - view.size,
+        size: view.size,
+        peek: 10 * view.px,   // rows of the peek frame above the edge (PEEK_EDGE in make_sprites.py)
+        ledges: store.hangOnWindows ? ledges : [],
+        ballSize: view.ballSize,
+        cursor: store.chaseMouse ? cursor : null,
+        species: view.species,
+        friend: other.active ? other.brain : null,
+        friendSize: other.size,
+        napSpot: store.napSpot,
+        napSeconds: store.napMinutes * 60,
+        energy: store.dayCycle ? Brain.effectiveEnergy(store.energy, root.hour) : store.energy
+      }
+    }
+
+    // Calls fn(brain, bounds) for every pet that is out.
+    function each(fn) {
+      hurry()
+      for (var i = 0; i < views.length; i++)
+        if (views[i].active && views[i].brain) fn(views[i].brain, boundsFor(views[i]))
+    }
 
     // Mouse position in this window's coordinates, or null when it is on another screen.
     // Read straight from Hyprland's request socket: no process per poll.
@@ -138,7 +168,7 @@ Item {
       interval: 100
       repeat: true
       // Only while she could react to it.
-      running: win.cat !== null && store.shown && store.chaseMouse && Brain.watchesCursor(pet.mode)
+      running: store.shown && store.chaseMouse && (catView.watching || dogView.watching)
       onRunningChanged: if (!running) win.cursor = null
       onTriggered: if (!cursorSocket.connected) cursorSocket.connected = true
     }
@@ -154,7 +184,7 @@ Item {
         for (var i = 0; i < tops.length; i++) {
           var o = tops[i].lastIpcObject
           if (!o || !o.at || !o.size || o.hidden || !o.workspace || o.workspace.id !== ws.id) continue
-          if (o.size[0] < root.size || o.size[1] < root.size * 1.5) continue
+          if (o.size[0] < catView.size || o.size[1] < catView.size * 1.5) continue
           out.push({ id: o.address, x: o.at[0] - mon.x, y: o.at[1] - mon.y, w: o.size[0] })
         }
       }
@@ -163,7 +193,7 @@ Item {
 
     // Hyprland sends no event when a tile is resized, so poll as well as listen.
     // Only while windows matter: a shown cat that may climb.
-    readonly property bool climbing: store.shown && store.hangOnWindows
+    readonly property bool climbing: store.shown && store.hangOnWindows && root.active("cat")
     onClimbingChanged: if (!climbing) ledges = []
     Connections {
       target: Hyprland
@@ -186,48 +216,89 @@ Item {
     WlrLayershell.namespace: "pixel-pets"
     WlrLayershell.layer: WlrLayer.Top
     WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
-    // Only the pet takes input; everything else clicks through to the apps below.
-    // Only her visible part takes clicks. Explicit geometry rather than `item:` a child of pet:
+    // Only the pets and their toys take input; everything else clicks through to the apps below.
+    // Only a pet's visible part takes clicks. Explicit geometry rather than `item:` a child of the pet:
     // a Region only follows its own item's x/y, so a nested item leaves the region behind when she walks.
     mask: Region {
-      x: pet.x
-      y: pet.y + pet.shownTop
-      width: pet.shownHeight > 0 ? pet.width : 0
-      height: pet.shownHeight
-      Region { item: ball }
-    }
-
-    function sync() {
-      pet.x = Math.round(cat.x)
-      pet.y = Math.round(cat.y)
-      pet.dir = cat.dir
-      pet.mode = cat.mode
-      pet.want = cat.want || ""
-      pet.nag = cat.nag
-      // On a window, the top edge hides whatever part of her is on the far side of it.
-      var top = Math.max(0, Math.min(root.size, Math.round(cat.clipTop - cat.y)))
-      var bottom = Math.max(top, Math.min(root.size, Math.round(cat.clipBottom - cat.y)))
-      pet.shownTop = top
-      pet.shownHeight = bottom - top
-      if (cat.ball) {
-        ball.x = Math.round(cat.ball.x)
-        ball.y = Math.round(cat.ball.y)
-        ball.frame = Brain.yarnFrame(cat.ball, root.ballSize)
+      x: catView.body.x
+      y: catView.body.y + catView.body.shownTop
+      width: catView.active && catView.body.shownHeight > 0 ? catView.body.width : 0
+      height: catView.body.shownHeight
+      Region { item: catView.toy }
+      Region {
+        x: dogView.body.x
+        y: dogView.body.y + dogView.body.shownTop
+        width: dogView.active && dogView.body.shownHeight > 0 ? dogView.body.width : 0
+        height: dogView.body.shownHeight
       }
-      ball.shown = cat.ball !== null
+      Region { item: dogView.toy }
     }
 
+    // Ticked as fast as the pet that needs it most; sprites animate on their own clock.
     Timer {
-      interval: Brain.tickInterval(pet.mode, ball.shown)
+      interval: win.pace
       running: store.shown && win.width > 0 && win.height > 0
       repeat: true
       onTriggered: {
-        if (!win.cat) win.cat = Brain.create(win.bounds.w / 2, win.bounds.floor)
-        // Windows can vanish under her at any moment, so recheck every tick while she is on one.
-        if (win.cat.goal !== null) win.refreshLedges()
-        Brain.tick(win.cat, interval / 1000, win.bounds, Math.random)
-        win.sync()
+        var dt = interval / 1000, pace = 1000, out = win.views.filter(v => v.active)
+        for (var i = 0; i < out.length; i++) {
+          var view = out[i], b = win.boundsFor(view)
+          // Two pets start apart, either side of the middle.
+          if (!view.brain) view.brain = Brain.create(b.w * (out.length > 1 ? 0.35 + 0.3 * i : 0.5), b.floor)
+          // Windows can vanish under her at any moment, so recheck every tick while she is on one.
+          if (view.brain.goal !== null) { win.refreshLedges(); b = win.boundsFor(view) }
+          Brain.tick(view.brain, dt, b, Math.random)
+          view.sync()
+          pace = Math.min(pace, Brain.tickInterval(view.brain.mode, view.brain.ball !== null))
+        }
+        win.pace = pace
       }
+    }
+
+    PetView { id: catView; species: "cat" }
+    PetView { id: dogView; species: "dog" }
+  }
+
+  // One pet with its name tag, speech bubble and toy, in the window's coordinates.
+  component PetView: Item {
+    id: view
+
+    required property string species
+    readonly property int px: root.scaleOf(species)
+    readonly property int size: 32 * px
+    readonly property int ballSize: 12 * px
+    readonly property bool active: root.active(species)
+    // Brain state; created by the tick once the window has a size, dropped when the pet is put away.
+    property var brain: null
+    readonly property bool watching: brain !== null && Brain.watchesCursor(pet.mode)
+    readonly property string spriteUrl: root.spriteUrlOf(species)
+    readonly property string name: root.nameOf(species)
+    readonly property alias body: pet
+    readonly property alias toy: ball
+
+    anchors.fill: parent
+    visible: active
+    onActiveChanged: if (!active) { brain = null; ball.shown = false }
+
+    function sync() {
+      pet.x = Math.round(brain.x)
+      pet.y = Math.round(brain.y)
+      pet.dir = brain.dir
+      pet.mode = brain.mode
+      z = brain.arrived   // the one who came over last stands in front
+      pet.want = brain.want || ""
+      pet.nag = brain.nag
+      // On a window, the top edge hides whatever part of her is on the far side of it.
+      var top = Math.max(0, Math.min(view.size, Math.round(brain.clipTop - brain.y)))
+      var bottom = Math.max(top, Math.min(view.size, Math.round(brain.clipBottom - brain.y)))
+      pet.shownTop = top
+      pet.shownHeight = bottom - top
+      if (brain.ball) {
+        ball.x = Math.round(brain.ball.x)
+        ball.y = Math.round(brain.ball.y)
+        ball.frame = Brain.yarnFrame(brain.ball, view.ballSize)
+      }
+      ball.shown = brain.ball !== null
     }
 
     Item {
@@ -238,17 +309,17 @@ Item {
       property bool nag: false
       property int dir: 1
       property int shownTop: 0
-      property int shownHeight: root.size
+      property int shownHeight: view.size
       readonly property var anim: Brain.ANIMS[mode]
 
-      width: root.size
-      height: root.size
+      width: view.size
+      height: view.size
 
       // The visible part of her, which is also all that takes clicks.
       Item {
         id: shownPart
         y: pet.shownTop
-        width: root.size
+        width: view.size
         height: pet.shownHeight
         clip: true
         // See-through while climbing over a window, so she doesn't distract from what's on it.
@@ -262,17 +333,17 @@ Item {
         // Qt redraw this full-screen layer every vsync; this only repaints when the frame changes.
         Item {
           y: -pet.shownTop
-          width: root.size
-          height: root.size
+          width: view.size
+          height: view.size
           clip: true
-          transform: Scale { origin.x: root.size / 2; xScale: pet.dir }
+          transform: Scale { origin.x: view.size / 2; xScale: pet.dir }
 
           Image {
-            x: -pet.frame * root.size
-            y: -pet.anim.row * root.size
-            width: implicitWidth * root.pixelScale
-            height: implicitHeight * root.pixelScale
-            source: root.spriteUrl
+            x: -pet.frame * view.size
+            y: -pet.anim.row * view.size
+            width: implicitWidth * view.px
+            height: implicitHeight * view.px
+            source: view.spriteUrl
             smooth: false
           }
         }
@@ -282,7 +353,7 @@ Item {
       onModeChanged: frame = 0
       Timer {
         interval: 1000 / pet.anim.fps
-        running: store.shown
+        running: store.shown && view.active
         repeat: true
         onTriggered: pet.frame = (pet.frame + 1) % pet.anim.frames
       }
@@ -295,35 +366,35 @@ Item {
         cursorShape: Qt.PointingHandCursor
         onPressed: mouse => { grabX = mouse.x; grabY = mouse.y }
         onPositionChanged: mouse => {
-          if (!win.cat) return
-          if (win.cat.mode !== "held") {
+          if (!view.brain) return
+          if (view.brain.mode !== "held") {
             if (Math.abs(mouse.x - grabX) + Math.abs(mouse.y - grabY) < 6) return
-            Brain.grab(win.cat)
+            Brain.grab(view.brain)
           }
-          win.cat.x = pet.x + mouse.x - grabX
-          win.cat.y = pet.y + mouse.y - grabY
-          win.sync()
+          view.brain.x = pet.x + mouse.x - grabX
+          view.brain.y = pet.y + mouse.y - grabY
+          view.sync()
         }
         onReleased: {
-          if (!win.cat) return
-          var w = win.cat.want
-          if (win.cat.mode === "held") Brain.drop(win.cat)
-          else Brain.pet(win.cat, win.bounds)
-          if (w && !win.cat.want) root.lastServed[w] = Date.now()
-          win.sync()
+          if (!view.brain) return
+          var w = view.brain.want
+          if (view.brain.mode === "held") Brain.drop(view.brain)
+          else Brain.pet(view.brain, win.boundsFor(view))
+          if (w && !view.brain.want) root.lastServed[w] = Date.now()
+          view.sync()
         }
         onDoubleClicked: {
-          if (!win.cat) return
-          Brain.spawnBall(win.cat, win.bounds)
-          win.sync()
+          if (!view.brain) return
+          Brain.spawnBall(view.brain, win.boundsFor(view))
+          view.sync()
         }
       }
     }
 
     // Name tag, shown while she is being petted. Not in the input mask, so it never blocks clicks.
     Rectangle {
-      visible: pet.mode === "petted" && root.petName !== ""
-      x: Math.round(pet.x + (root.size - width) / 2)
+      visible: pet.mode === "petted" && view.name !== ""
+      x: Math.round(pet.x + (view.size - width) / 2)
       y: pet.y - height - 4
       width: nameText.implicitWidth + 14
       height: nameText.implicitHeight + 6
@@ -335,7 +406,7 @@ Item {
       Text {
         id: nameText
         anchors.centerIn: parent
-        text: root.petName
+        text: view.name
         textFormat: Text.PlainText   // a pasted name must never be parsed as markup (e.g. <img> fetching a URL)
         color: "#fff6e8"
         font.pixelSize: 13
@@ -349,15 +420,15 @@ Item {
       id: bubble
       property int bob: 0
       visible: pet.want !== "" && (pet.mode === "ask" || pet.mode === "walk")
-      width: 16 * root.pixelScale
-      height: 14 * root.pixelScale
-      x: pet.dir > 0 ? pet.x + 21 * root.pixelScale : pet.x + root.size - 37 * root.pixelScale
-      y: pet.y - (9 + bob) * root.pixelScale
+      width: 16 * view.px
+      height: 14 * view.px
+      x: pet.dir > 0 ? pet.x + 21 * view.px : pet.x + view.size - 37 * view.px
+      y: pet.y - (9 + bob) * view.px
       transform: Scale { origin.x: bubble.width / 2; xScale: pet.dir }
 
       Image {
         anchors.fill: parent
-        source: root.spriteUrl
+        source: view.spriteUrl
         sourceClipRect: Qt.rect((Brain.BUBBLES[pet.want] || 0) * 32, Brain.BUBBLE_ROW * 32, 16, 14)
         smooth: false
       }
@@ -379,12 +450,12 @@ Item {
 
       visible: shown
       // Zero size when hidden so it drops out of the input mask.
-      width: shown ? root.ballSize : 0
+      width: shown ? view.ballSize : 0
       height: width
 
       Image {
         anchors.fill: parent
-        source: root.spriteUrl
+        source: view.spriteUrl
         sourceClipRect: Qt.rect(ball.frame * 32, Brain.YARN_ROW * 32, 12, 12)
         smooth: false
       }
@@ -400,24 +471,24 @@ Item {
         anchors.fill: parent
         cursorShape: Qt.OpenHandCursor
         onPressed: mouse => {
-          if (!win.cat || !win.cat.ball) return
+          if (!view.brain || !view.brain.ball) return
           grabX = mouse.x; grabY = mouse.y
           vx = vy = 0
           lastT = Date.now()
-          win.cat.ball.held = true
+          view.brain.ball.held = true
         }
         onPositionChanged: mouse => {
-          var o = win.cat ? win.cat.ball : null
+          var o = view.brain ? view.brain.ball : null
           if (!o || !o.held) return
           var now = Date.now(), dt = Math.max(1, now - lastT) / 1000
           var nx = ball.x + mouse.x - grabX, ny = ball.y + mouse.y - grabY
           vx = (nx - o.x) / dt; vy = (ny - o.y) / dt
           lastT = now
           o.x = nx; o.y = ny
-          win.sync()
+          view.sync()
         }
         onReleased: {
-          var o = win.cat ? win.cat.ball : null
+          var o = view.brain ? view.brain.ball : null
           if (!o) return
           var fresh = Date.now() - lastT < 100   // a throw, not a let-go after holding still
           o.vx = fresh ? Math.max(-1500, Math.min(1500, vx)) : 0

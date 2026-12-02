@@ -305,4 +305,60 @@ assert(naps >= 3, "took naps: " + naps)
   assert(antics(lively) > 3 * antics(lazy), "barking and tail-chasing follow the slider")
 }
 
+// ---------- Cat and dog out together (each with its own size) ----------
+{
+  const sizes = { cat: 96, dog: 128 }, floors = { cat: 1080 - 96, dog: 1080 - 128 }
+  const mk = () => {
+    const cat = B.create(600, floors.cat), dog = B.create(1200, floors.dog)
+    const pb = (species, energy) => ({
+      w: 1920 - sizes[species], floor: floors[species], size: sizes[species], ballSize: sizes[species] * 0.375,
+      ledges: [], species, friend: species === "cat" ? dog : cat, friendSize: sizes[species === "cat" ? "dog" : "cat"], energy
+    })
+    const step = (n, energy = 0.9) => { for (let i = 0; i < n; i++) { B.tick(cat, 1 / 30, pb("cat", energy), rand); B.tick(dog, 1 / 30, pb("dog", energy), rand) } }
+    return { cat, dog, pb, step }
+  }
+  const run = (energy, minutes) => {
+    const w = mk(), seen = { cat: new Set(), dog: new Set() }
+    let together = 0, naps = 0
+    for (let i = 0; i < 30 * 60 * minutes; i++) {
+      w.step(1, energy)
+      for (const [k, p] of [["cat", w.cat], ["dog", w.dog]]) {
+        seen[k].add(p.mode)
+        assert(B.ANIMS[p.mode], "no animation for mode " + p.mode)
+        assert.strictEqual(p.y, floors[k], k + " left the floor")
+      }
+      if (w.dog.mode === "invite" || (w.cat.mode === "bat" && !w.cat.ball)) together++
+      if (w.cat.mode === "sleep" && w.dog.mode === "sleep" && Math.abs(w.cat.x - w.dog.x) < 128) naps++
+    }
+    return { seen, together: together / 30, naps }
+  }
+  const lively = run(0.9, 120)
+  assert(lively.seen.dog.has("invite"), "the dog asks the cat to play")
+  assert(lively.seen.cat.has("bat"), "the cat taps the dog")
+  assert(!lively.seen.cat.has("invite") && !lively.seen.dog.has("bat"), "each keeps to its own moves")
+  assert(lively.together < 120 * 60 * 0.05, "playing stays occasional: " + lively.together + "s in two hours")
+  const lazy = run(0.1, 120)
+  assert(lazy.together < lively.together, "a lazy pair plays less")
+  assert(lazy.naps > 0, "a lazy pair naps side by side now and then")
+
+  // Cuddle: the visitor lies down face to face with the sleeper, heads just overlapping.
+  for (const [sleeper, visitor, dir] of [["cat", "dog", 1], ["cat", "dog", -1], ["dog", "cat", 1], ["dog", "cat", -1]]) {
+    const w = mk(); w.step(1)
+    const zs = w[sleeper], v = w[visitor]
+    zs.x = 900; zs.dir = dir; zs.mode = "sleep"; zs.t = 0; zs.until = 200
+    v.x = dir > 0 ? 300 : 1500; v.mode = "idle"
+    B.visit(v, zs, w.pb(visitor))
+    for (let i = 0; i < 30 * 40 && v.mode !== "sleep"; i++) w.step(1)
+    assert.strictEqual(v.mode, "sleep", visitor + " lies down next to the sleeping " + sleeper)
+    assert.strictEqual(v.dir, -zs.dir, "face to face")
+    const head = (p, k) => p.dir > 0 ? [p.x + 15 * k, p.x + 29 * k] : [p.x + 3 * k, p.x + 17 * k]
+    const a = head(zs, sizes[sleeper] / 32), c = head(v, sizes[visitor] / 32)
+    const overlap = Math.min(a[1], c[1]) - Math.max(a[0], c[0])
+    assert(overlap > 0 && overlap <= 16, "heads overlap a little: " + overlap)
+  }
+  // Whoever set off to the other last stands in front.
+  const w = mk(); w.step(1)
+  B.visit(w.cat, w.dog, w.pb("cat")); B.visit(w.dog, w.cat, w.pb("dog"))
+  assert(w.dog.arrived > w.cat.arrived, "the later visitor is in front")
+}
 console.log("brain ok")
