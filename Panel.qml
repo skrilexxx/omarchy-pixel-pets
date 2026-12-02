@@ -50,6 +50,13 @@ Panel {
 
   onOpenedChanged: if (opened) findPet()
   Component.onCompleted: findPet()
+  // The bar icon follows the pet, so keep looking until the service is up (it may start after the bar).
+  Timer {
+    interval: 1000
+    repeat: true
+    running: !root.pet
+    onTriggered: root.findPet()
+  }
 
   implicitWidth: button.implicitWidth
   implicitHeight: button.implicitHeight
@@ -58,7 +65,7 @@ Panel {
     id: button
     anchors.fill: parent
     bar: root.bar
-    text: String.fromCodePoint(0xF011B)   // nf-md-cat
+    text: String.fromCodePoint(root.store && root.store.species === "dog" ? 0xF0A43 : 0xF011B)   // nf-md-dog / nf-md-cat
     tooltipText: ""
     dimmed: root.store ? !root.store.shown : false
     onPressed: function(b) {
